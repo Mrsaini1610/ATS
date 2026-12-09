@@ -15,7 +15,7 @@ class SkillController extends Controller
     {
         $skills = Skill::latest()->get()->map(function ($s) {
             return [
-                'id'       => $s->id,
+                'id'       => $s->uuid,
                 'uuid'     => $s->uuid,
                 'name'     => $s->name,
                 'category' => $s->category,

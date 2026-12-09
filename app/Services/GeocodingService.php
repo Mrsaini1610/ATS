@@ -121,7 +121,7 @@ class GeocodingService
             // Fallback 1: OpenStreetMap Nominatim (Accurate sublocality, suburb, and neighbourhood for India)
             try {
                 $response = Http::timeout(6)
-                    ->withHeaders(['User-Agent' => 'ATS-Geocoding-Service/1.0 (contact@ats.com)'])
+                    ->withHeaders(['User-Agent' => 'ATS-TECHNOLOGY-PVT-LTD-Geocoding/1.0 (info@atstechnologyhiring.com)'])
                     ->get('https://nominatim.openstreetmap.org/reverse', [
                         'lat' => $latitude,
                         'lon' => $longitude,

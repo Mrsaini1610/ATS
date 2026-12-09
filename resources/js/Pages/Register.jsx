@@ -172,8 +172,8 @@ function RegisterContent() {
         if (step === 5) {
             if (!formData.verification_code.trim()) {
                 newErrors.verification_code = 'Verification code is required';
-            } else if (!/^\d{6}$/.test(formData.verification_code)) {
-                newErrors.verification_code = 'Please enter a valid 6-digit code';
+            } else if (!/^\d{4}$/.test(formData.verification_code)) {
+                newErrors.verification_code = 'Please enter a valid 4-digit code';
             }
         }
         
@@ -617,9 +617,9 @@ function RegisterContent() {
                                         }
                                     }}
                                     className={`w-full pl-10 pr-3 py-1 rounded-lg border ${inputBg} ${textColor} focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all duration-300 text-sm`}
-                                    placeholder="Enter 6-digit code"
-                                    maxLength="6"
-                                    pattern="[0-9]{6}"
+                                    placeholder="Enter 4-digit code"
+                                    maxLength="4"
+                                    pattern="[0-9]{4}"
                                     inputMode="numeric"
                                     required
                                 />

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -10,10 +11,11 @@ use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable, ResolvesUuidOrIdRouteBinding;
 
     protected $fillable = [
         'uuid', 'category_id', 'username', 'full_name', 'email', 'phone', 'password', 'created_by',
+        'referral_code_used', 'referred_by_admin_id', 'referral_filled_by_admin_id', 'referred_at',
         'registered_from',
         'gender', 'dob', 'total_experience_years', 'current_ctc', 'expected_ctc',
         'notice_period_days', 'bio', 'profile_picture', 'skills', 'languages',
@@ -50,6 +52,7 @@ class User extends Authenticatable
         'is_profile_complete'          => 'boolean',
         'profile_prompt_snoozed_until' => 'datetime',
         'is_open_to_work'              => 'boolean',
+        'referred_at'                  => 'datetime',
     ];
 
     protected $appends = ['profile_picture_url', 'name', 'platform', 'education_level'];
@@ -161,19 +164,42 @@ class User extends Authenticatable
     }
 
     /**
+     * Missing required candidate profile fields (single source of truth).
+     */
+    public function missingProfileFields(): array
+    {
+        $missing = [];
+        $fullName = trim((string) $this->full_name);
+
+        if ($fullName === '' || str_starts_with($fullName, 'Candidate ')) {
+            $missing[] = 'full_name';
+        }
+        if (trim((string) $this->email) === '') {
+            $missing[] = 'email';
+        }
+        $phoneDigits = preg_replace('/\D/', '', (string) $this->phone);
+        if (strlen($phoneDigits) < 10) {
+            $missing[] = 'phone';
+        }
+        if (trim((string) $this->gender) === '') {
+            $missing[] = 'gender';
+        }
+        if (empty($this->dob)) {
+            $missing[] = 'dob';
+        }
+        if (trim((string) $this->city) === '') {
+            $missing[] = 'city';
+        }
+
+        return $missing;
+    }
+
+    /**
      * Check if candidate profile is complete
      */
     public function isProfileComplete(): bool
     {
-        if ($this->is_profile_complete) {
-            return true;
-        }
-
-        return !empty($this->full_name)
-            && !str_starts_with($this->full_name, 'Candidate ')
-            && !empty($this->email)
-            && !empty($this->city)
-            && !empty($this->dob);
+        return count($this->missingProfileFields()) === 0;
     }
 
     protected static function booted()
@@ -201,6 +227,16 @@ class User extends Authenticatable
     public function category()
     {
         return $this->belongsTo(Category::class, 'category_id');
+    }
+
+    public function referredByAdmin()
+    {
+        return $this->belongsTo(Admin::class, 'referred_by_admin_id');
+    }
+
+    public function referralFilledBy()
+    {
+        return $this->belongsTo(Admin::class, 'referral_filled_by_admin_id');
     }
 
     public function educations()

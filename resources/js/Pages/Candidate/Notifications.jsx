@@ -97,6 +97,19 @@ export default function Notifications({
     setNotifications(initialNotifications);
   }, [initialNotifications]);
 
+  // Live refresh when real-time notification arrives on Candidate side
+  useEffect(() => {
+    const onLiveSync = (e) => {
+      const detail = e?.detail;
+      if (!detail || detail.scope !== "candidate") return;
+      if (Array.isArray(detail.notifications) && detail.notifications.length > 0) {
+        router.reload({ only: ["initialNotifications", "initialUnreadCount", "initialCounts"], preserveScroll: true, preserveState: true });
+      }
+    };
+    window.addEventListener("ats:live-sync", onLiveSync);
+    return () => window.removeEventListener("ats:live-sync", onLiveSync);
+  }, []);
+
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const counts = {
@@ -207,7 +220,7 @@ export default function Notifications({
 
   return (
     <HomepageLayout>
-      <Head title="Notifications - ATS.com Candidate Portal" />
+      <Head title="Notifications - ATS TECHNOLOGY PVT LTD" />
 
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
         

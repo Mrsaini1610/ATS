@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -10,7 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class UserNotification extends Model
 {
-    use HasFactory, HasUuids, SoftDeletes;
+    use HasFactory, HasUuids, SoftDeletes, ResolvesUuidOrIdRouteBinding {
+        ResolvesUuidOrIdRouteBinding::resolveRouteBindingQuery insteadof HasUuids;
+    }
 
     protected $table = 'user_notifications';
 
@@ -46,6 +49,29 @@ class UserNotification extends Model
                 $model->user_id = User::where('uuid', $model->user_uuid)->value('id');
             }
         });
+    }
+
+    /**
+     * Resolve exact deep-link URL for candidate notifications.
+     */
+    public function resolveActionUrl(): string
+    {
+        $data = is_array($this->data) ? $this->data : [];
+        $explicit = $this->action_url ?: ($data['action_url'] ?? null);
+
+        if (!empty($explicit) && (str_contains($explicit, '?') || str_contains($explicit, '/documents/upload/') || str_contains($explicit, '/profile') || str_contains($explicit, '/job-search'))) {
+            return $explicit;
+        }
+
+        $appUuid = $data['application_uuid'] ?? null;
+        if (empty($appUuid) && !empty($data['application_id'])) {
+            $appUuid = JobApplication::where('id', $data['application_id'])->value('uuid');
+        }
+        if (!empty($appUuid)) {
+            return url('/my-applications?application=' . urlencode($appUuid));
+        }
+
+        return !empty($explicit) ? $explicit : url('/my-applications');
     }
 
     public function getRouteKeyName(): string

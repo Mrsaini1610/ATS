@@ -8,9 +8,11 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Validator;
 use App\Services\GeocodingService;
 use App\Services\MailService;
 use App\Services\AuditLogService;
+use App\Services\OtpService;
 
 class CandidateAuthController extends Controller
 {
@@ -85,9 +87,74 @@ class CandidateAuthController extends Controller
     }
 
     /**
+     * Step 1: Send OTP via SMS Gateway (MSG91)
+     */
+    public function sendOtp(Request $request, OtpService $otpService)
+    {
+        $ip = $request->ip();
+        $ipKey = 'web-send-otp-ip:' . $ip;
+
+        if (RateLimiter::tooManyAttempts($ipKey, 5)) {
+            $seconds = RateLimiter::availableIn($ipKey);
+            return response()->json([
+                'success' => false,
+                'message' => "Too many OTP requests from this IP address. Please try again in {$seconds} seconds.",
+            ], 429);
+        }
+
+        $rawPhone = preg_replace('/\D/', '', (string) $request->input('phone'));
+        if (strlen($rawPhone) === 12 && str_starts_with($rawPhone, '91')) {
+            $rawPhone = substr($rawPhone, 2);
+        }
+
+        $phoneKey = 'web-send-otp-phone:' . ($rawPhone ?: 'empty');
+        if (!empty($rawPhone) && RateLimiter::tooManyAttempts($phoneKey, 3)) {
+            $seconds = RateLimiter::availableIn($phoneKey);
+            return response()->json([
+                'success' => false,
+                'message' => "Too many OTP requests for this mobile number. Please try again in {$seconds} seconds.",
+            ], 429);
+        }
+
+        $validator = Validator::make(['phone' => $rawPhone], [
+            'phone' => ['required', 'string', 'regex:/^[6-9]\d{9}$/'],
+        ], [
+            'phone.required' => 'Mobile number is required.',
+            'phone.regex'    => 'Please provide a valid 10-digit Indian mobile number.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Please provide a valid 10-digit Indian mobile number.',
+                'errors'  => $validator->errors(),
+            ], 422);
+        }
+
+        RateLimiter::hit($ipKey, 60);
+        RateLimiter::hit($phoneKey, 60);
+
+        $result = $otpService->sendOtp($rawPhone);
+
+        if ($result['status']) {
+            return response()->json([
+                'success'    => true,
+                'message'    => 'OTP sent successfully.',
+                'phone'      => $rawPhone,
+                'session_id' => $result['sessionId'],
+            ]);
+        }
+
+        return response()->json([
+            'success' => false,
+            'message' => $result['message'] ?? 'Unable to send OTP. Please try again.',
+        ], 400);
+    }
+
+    /**
      * Final Login / Registration Action after OTP verification
      */
-    public function phoneLogin(Request $request, GeocodingService $geocodingService)
+    public function phoneLogin(Request $request, GeocodingService $geocodingService, OtpService $otpService)
     {
         // 1. IP-based Rate Limiter
         $ipKey = 'candidate-login-ip:' . $request->ip();
@@ -99,15 +166,24 @@ class CandidateAuthController extends Controller
             ], 429);
         }
 
+        $rawPhone = preg_replace('/\D/', '', (string) $request->input('phone'));
+        if (strlen($rawPhone) === 12 && str_starts_with($rawPhone, '91')) {
+            $rawPhone = substr($rawPhone, 2);
+        }
+
         // 2. Server-Side Validation
-        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
-            'phone'     => ['required', 'string', 'regex:/^[6-9]\d{9}$/'],
-            'job_id'    => ['nullable', 'string', 'max:100'],
-            'latitude'  => ['nullable', 'numeric', 'between:-90,90'],
-            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+        $validator = Validator::make(array_merge($request->all(), ['phone' => $rawPhone]), [
+            'phone'         => ['required', 'string', 'regex:/^[6-9]\d{9}$/'],
+            'session_id'    => ['nullable', 'string'],
+            'otp'           => ['nullable', 'string', 'regex:/^\d{4,6}$/'],
+            'job_id'        => ['nullable', 'string', 'max:100'],
+            'referral_code' => ['nullable', 'string', 'max:32'],
+            'latitude'      => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude'     => ['nullable', 'numeric', 'between:-180,180'],
         ], [
             'phone.required' => 'Mobile number is required.',
             'phone.regex'    => 'Please provide a valid 10-digit Indian mobile number.',
+            'otp.regex'      => 'Please provide a valid 4 to 6 digit OTP.',
         ]);
 
         if ($validator->fails()) {
@@ -119,17 +195,58 @@ class CandidateAuthController extends Controller
             ], 422);
         }
 
+        $rawRef = trim((string) ($request->input('referral_code') ?? $request->input('referralCode') ?? ''));
+        $referredAdmin = null;
+        if ($rawRef !== '') {
+            $referredAdmin = \App\Models\Admin::findByReferralCode($rawRef);
+            if (!$referredAdmin) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid referral code. Please enter a valid Admin/Team code or leave it blank.',
+                    'errors'  => ['referral_code' => ['Invalid referral code.']],
+                ], 422);
+            }
+        }
+
+        // Verify OTP if session_id and otp are passed
+        if ($request->filled('session_id') && $request->filled('otp')) {
+            $verifyResult = $otpService->verifyOtp($request->input('session_id'), $request->input('otp'), $rawPhone);
+            if (!$verifyResult['status']) {
+                RateLimiter::hit($ipKey, 60);
+                return response()->json([
+                    'success' => false,
+                    'message' => $verifyResult['message'] ?? 'Invalid or expired OTP code.',
+                ], 400);
+            }
+        }
+
         try {
             $phone = $request->phone;
             $lat = $request->latitude;
             $lng = $request->longitude;
-            $detectedCity = null;
-            $detectedArea = null;
+            $detectedCity = $request->input('city') ?: null;
+            $detectedArea = $request->input('area') ?: null;
 
             if (!empty($lat) && !empty($lng) && is_numeric($lat) && is_numeric($lng)) {
                 $geo = $geocodingService->reverseGeocodeResult((float)$lat, (float)$lng);
-                $detectedCity = $geo['city'] ?? null;
-                $detectedArea = $geo['area'] ?? null;
+                $detectedCity = $geo['city'] ?? $detectedCity;
+                $detectedArea = $geo['area'] ?? $detectedArea;
+            } elseif (empty($detectedCity)) {
+                $ip = (string) $request->ip();
+                $isLocal = ($ip === '' || $ip === '127.0.0.1' || $ip === '::1' || str_starts_with($ip, '192.168.') || str_starts_with($ip, '10.'));
+                if (!$isLocal) {
+                    try {
+                        $ipRes = \Illuminate\Support\Facades\Http::timeout(3)->get("http://ip-api.com/json/{$ip}");
+                        if ($ipRes->successful()) {
+                            $ipData = $ipRes->json();
+                            if (($ipData['status'] ?? '') === 'success') {
+                                $lat = $lat ?: ($ipData['lat'] ?? null);
+                                $lng = $lng ?: ($ipData['lon'] ?? null);
+                                $detectedCity = $ipData['city'] ?? $detectedCity;
+                            }
+                        }
+                    } catch (\Throwable $e) {}
+                }
             }
 
             $user = User::where('phone', $phone)->first();
@@ -138,27 +255,31 @@ class CandidateAuthController extends Controller
             if (!$user) {
                 // Auto-create user record in DB
                 $user = User::create([
-                    'phone'               => $phone,
-                    'full_name'           => 'Candidate ' . substr($phone, -4),
-                    'username'            => 'user_' . $phone,
-                    'password'            => Hash::make(uniqid('pass_')),
-                    'registered_from'     => 'web',
-                    'city'                => $detectedCity,
-                    'area'                => $detectedArea,
-                    'web_latitude'        => $lat,
-                    'web_longitude'       => $lng,
-                    'web_is_online'       => true,
-                    'web_last_active'     => now(),
-                    'is_online'           => true,
-                    'last_active'         => now(),
-                    'latitude'            => $lat,
-                    'longitude'           => $lng,
-                    'is_profile_complete' => false,
+                    'phone'                => $phone,
+                    'full_name'            => 'Candidate ' . substr($phone, -4),
+                    'username'             => 'user_' . $phone,
+                    'password'             => Hash::make(uniqid('pass_')),
+                    'registered_from'      => 'web',
+                    'city'                 => $detectedCity,
+                    'area'                 => $detectedArea,
+                    'web_latitude'         => $lat,
+                    'web_longitude'        => $lng,
+                    'web_is_online'        => true,
+                    'web_last_active'      => now(),
+                    'is_online'            => true,
+                    'last_active'          => now(),
+                    'latitude'             => $lat,
+                    'longitude'            => $lng,
+                    'is_profile_complete'  => false,
+                    'created_by'           => $referredAdmin?->id,
+                    'referral_code_used'   => $referredAdmin?->referral_code,
+                    'referred_by_admin_id' => $referredAdmin?->id,
+                    'referred_at'          => $referredAdmin ? now() : null,
                 ]);
                 $isNew = true;
             } else {
                 // Update web tracking fields for existing user
-                $user->update([
+                $updateFields = [
                     'web_is_online'   => true,
                     'web_last_active' => now(),
                     'web_latitude'    => $lat ?? $user->web_latitude,
@@ -169,7 +290,16 @@ class CandidateAuthController extends Controller
                     'longitude'       => $lng ?? $user->longitude,
                     'city'            => $user->city ?: $detectedCity,
                     'area'            => $user->area ?: $detectedArea,
-                ]);
+                ];
+                if ($referredAdmin && empty($user->referred_by_admin_id)) {
+                    $updateFields['referral_code_used']   = $referredAdmin->referral_code;
+                    $updateFields['referred_by_admin_id'] = $referredAdmin->id;
+                    $updateFields['referred_at']          = now();
+                    if (empty($user->created_by)) {
+                        $updateFields['created_by'] = $referredAdmin->id;
+                    }
+                }
+                $user->update($updateFields);
             }
 
             // Login candidate
@@ -207,8 +337,11 @@ class CandidateAuthController extends Controller
                     : "Candidate {$user->full_name} ({$user->phone}) logged in on Web.",
                 details: [
                     'phone'               => $user->phone,
-                    'city'                => $user->city,
-                    'area'                => $user->area,
+                    'city'                => $user->city ?: $detectedCity,
+                    'area'                => $user->area ?: $detectedArea,
+                    'latitude'            => $lat ?? $user->web_latitude ?? $user->latitude,
+                    'longitude'           => $lng ?? $user->web_longitude ?? $user->longitude,
+                    'location'            => collect([$user->area ?: $detectedArea, $user->city ?: $detectedCity])->filter()->implode(', ') ?: null,
                     'is_profile_complete' => $isProfileComplete,
                     'platform'            => 'web',
                 ],
@@ -242,17 +375,17 @@ class CandidateAuthController extends Controller
             }
 
             // Dynamic redirect URL
-            $redirectUrl = route('home');
-            if ($request->job_id) {
-                $redirectUrl = "/apply/{$request->job_id}";
-            }
+            $redirectUrl = !$isProfileComplete
+                ? route('profile', ['complete' => 1])
+                : ($request->job_id ? "/apply/{$request->job_id}" : route('home'));
 
             return response()->json([
                 'success'          => true,
                 'is_new'           => $isNew,
                 'profile_complete' => $isProfileComplete,
+                'csrf_token'       => csrf_token(),
                 'user'             => [
-                    'id'         => $user->id,
+                    'id'         => $user->uuid,
                     'uuid'       => $user->uuid,
                     'full_name'  => $user->full_name,
                     'email'      => $user->email,
@@ -310,18 +443,19 @@ class CandidateAuthController extends Controller
         RateLimiter::hit($key, 60);
 
         $validated = $request->validate([
-            'full_name'  => ['required', 'string', 'min:2', 'max:100'],
-            'email'      => ['required', 'email', 'max:150', 'unique:users,email,' . $user->id],
-            'gender'     => ['required', 'string', 'in:male,female,other,Male,Female,Other'],
-            'dob'        => ['required', 'date', 'before:-18 years'],
-            'city'       => ['required', 'string', 'max:100'],
-            'area'       => ['nullable', 'string', 'max:100'],
-            'job_title'  => ['nullable', 'string', 'max:100'],
-            'experience' => ['nullable', 'string', 'max:50'],
-            'education'  => ['nullable', 'string', 'max:100'],
-            'latitude'   => ['nullable', 'numeric'],
-            'longitude'  => ['nullable', 'numeric'],
-            'job_id'     => ['nullable', 'string'],
+            'full_name'     => ['required', 'string', 'min:2', 'max:100'],
+            'email'         => ['required', 'email', 'max:150', 'unique:users,email,' . $user->id],
+            'gender'        => ['required', 'string', 'in:male,female,other,Male,Female,Other'],
+            'dob'           => ['required', 'date', 'before:-18 years'],
+            'city'          => ['required', 'string', 'max:100'],
+            'area'          => ['nullable', 'string', 'max:100'],
+            'job_title'     => ['nullable', 'string', 'max:100'],
+            'experience'    => ['nullable', 'string', 'max:50'],
+            'education'     => ['nullable', 'string', 'max:100'],
+            'referral_code' => ['nullable', 'string', 'max:32'],
+            'latitude'      => ['nullable', 'numeric'],
+            'longitude'     => ['nullable', 'numeric'],
+            'job_id'        => ['nullable', 'string'],
         ], [
             'email.required'     => 'Kripya apna email address darj karein.',
             'email.email'        => 'Kripya sahi email address darj karein.',
@@ -332,7 +466,23 @@ class CandidateAuthController extends Controller
             'city.required'      => 'Kripya apna shehar (City) darj karein.',
         ]);
 
-        $user->update([
+        $rawRef = trim((string) ($request->input('referral_code') ?? $request->input('referralCode') ?? ''));
+        $referredAdmin = null;
+        if ($rawRef !== '') {
+            $referredAdmin = \App\Models\Admin::findByReferralCode($rawRef);
+            if (!$referredAdmin) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Invalid referral code. Please enter a valid Admin/Team referral code or leave it blank.',
+                    'errors'  => ['referral_code' => ['Invalid referral code.']],
+                ], 422);
+            }
+        }
+
+        $lat = $request->latitude ?? $user->web_latitude ?? $user->latitude;
+        $lng = $request->longitude ?? $user->web_longitude ?? $user->longitude;
+
+        $updatePayload = [
             'full_name'              => $validated['full_name'],
             'email'                  => $validated['email'],
             'gender'                 => strtolower($validated['gender']),
@@ -342,23 +492,43 @@ class CandidateAuthController extends Controller
             'job_title'              => $validated['job_title'] ?? $user->job_title,
             'education'              => $validated['education'] ?? $user->education,
             'total_experience_years' => $validated['experience'] ?? $user->total_experience_years,
-            'web_latitude'           => $request->latitude ?? $user->web_latitude,
-            'web_longitude'          => $request->longitude ?? $user->web_longitude,
-            'latitude'               => $request->latitude ?? $user->latitude,
-            'longitude'              => $request->longitude ?? $user->longitude,
+            'web_latitude'           => $lat,
+            'web_longitude'          => $lng,
+            'latitude'               => $lat,
+            'longitude'              => $lng,
             'is_profile_complete'    => true,
             'web_is_online'          => true,
             'web_last_active'        => now(),
             'is_online'              => true,
             'last_active'            => now(),
-        ]);
+        ];
 
-        // Dispatch Welcome Email and Super Admin Notification
-        try {
-            MailService::sendWelcomeCandidate($user);
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Candidate welcome email trigger error: ' . $e->getMessage());
+        if ($referredAdmin && empty($user->referred_by_admin_id)) {
+            $updatePayload['referral_code_used']   = $referredAdmin->referral_code;
+            $updatePayload['referred_by_admin_id'] = $referredAdmin->id;
+            $updatePayload['referred_at']          = now();
+            if (empty($user->created_by)) {
+                $updatePayload['created_by'] = $referredAdmin->id;
+            }
         }
+
+        $user->update($updatePayload);
+
+        // Dispatch Welcome Email asynchronously via defer() so profile completion responds immediately
+        $meta = [
+            'platform' => 'web',
+            'device'   => AuditLogService::resolveDeviceName($request, [], 'web'),
+            'location' => collect([$user->area, $user->city, $user->state])->filter()->implode(', ') ?: 'Website',
+            'ip'       => $request->ip(),
+            'time'     => now()->format('d M Y, h:i A'),
+        ];
+        defer(function () use ($user, $meta) {
+            try {
+                MailService::sendWelcomeCandidate($user, $meta);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Candidate welcome email trigger error: ' . $e->getMessage());
+            }
+        });
 
         // Audit Trail Log for Candidate Onboarding
         AuditLogService::log(
@@ -368,6 +538,10 @@ class CandidateAuthController extends Controller
                 'full_name'  => $user->full_name,
                 'email'      => $user->email,
                 'city'       => $user->city,
+                'area'       => $user->area,
+                'latitude'   => $lat,
+                'longitude'  => $lng,
+                'location'   => collect([$user->area, $user->city])->filter()->implode(', ') ?: null,
                 'job_title'  => $user->job_title,
                 'education'  => $user->education,
                 'experience' => $user->total_experience_years,

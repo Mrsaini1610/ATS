@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 class JobApplication extends Model
 {
+    use ResolvesUuidOrIdRouteBinding;
+
     protected $table = 'job_applications';
 
     protected $fillable = [
@@ -35,6 +38,13 @@ class JobApplication extends Model
         'interview_instructions',
         'interview_contact_person',
         'interview_confirmed_at',
+        'document_upload_token',
+        'document_link_generated_at',
+        'document_link_expires_at',
+        'documents_status',
+        'documents_reviewed_by',
+        'documents_reviewed_at',
+        'documents_review_notes',
         'offer_salary_package',
         'offer_joining_date',
         'offer_letter_path',
@@ -61,9 +71,15 @@ class JobApplication extends Model
         'answers'             => 'array',
         'screening_answers'   => 'array',
         'offer_facilities'    => 'array',
-        'interview_date_time' => 'datetime',
-        'offer_joining_date'  => 'date',
-        'reviewed_at'         => 'datetime',
+        'interview_date_time'        => 'datetime',
+        'interview_confirmed_at'     => 'datetime',
+        'document_link_generated_at' => 'datetime',
+        'document_link_expires_at'   => 'datetime',
+        'documents_reviewed_at'      => 'datetime',
+        'offer_joining_date'         => 'date',
+        'offer_letter_sent_at'       => 'datetime',
+        'offer_letter_triggered_at'  => 'datetime',
+        'reviewed_at'                => 'datetime',
     ];
 
     protected $appends = [
@@ -167,5 +183,67 @@ class JobApplication extends Model
     public function assignedCallingMember()
     {
         return $this->belongsTo(Admin::class, 'assigned_calling_team_member_id');
+    }
+
+    public function documents()
+    {
+        return $this->hasMany(CandidateDocument::class, 'application_id');
+    }
+
+    public function interviews()
+    {
+        return $this->hasMany(Interview::class, 'application_uuid', 'uuid');
+    }
+
+    public function documentsReviewer()
+    {
+        return $this->belongsTo(Admin::class, 'documents_reviewed_by');
+    }
+
+    public function hasPassedInterview(): bool
+    {
+        if (in_array($this->status, ['interview_passed', 'offer_letter_generated', 'hired'], true)) {
+            return true;
+        }
+
+        if ($this->relationLoaded('interviews')) {
+            return $this->interviews->contains(fn($iv) => $iv->result === 'passed');
+        }
+
+        return Interview::where(function ($q) {
+            $q->where('application_uuid', $this->uuid)
+              ->orWhere('application_id', $this->id);
+        })->where('result', 'passed')->exists();
+    }
+
+    public function areDocumentsApproved(): bool
+    {
+        return $this->documents_status === 'approved';
+    }
+
+    public function canGenerateOfferLetter(): bool
+    {
+        return $this->hasPassedInterview() && $this->areDocumentsApproved();
+    }
+
+    public function getRequiredDocumentsList(): array
+    {
+        $job = $this->jobPost ?: $this->job;
+        $reqs = $job?->required_documents;
+
+        if (is_string($reqs)) {
+            $reqs = json_decode($reqs, true);
+        }
+
+        if (is_array($reqs) && count($reqs) > 0) {
+            return array_values(array_filter(array_map('trim', $reqs)));
+        }
+
+        return [
+            'Aadhaar Card (Front & Back)',
+            'PAN Card',
+            'Educational Marksheet / Certificate',
+            'Passport Size Photograph',
+        ];
     }
 }

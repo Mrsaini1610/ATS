@@ -31,6 +31,13 @@ import {
   SlidersHorizontal,
   Network,
   Layers,
+  Mail,
+  RefreshCw,
+  Pause,
+  Play,
+  Send,
+  AlertCircle,
+  Wrench,
 } from "lucide-react";
 
 export default function Logs({
@@ -38,18 +45,30 @@ export default function Logs({
   incompleteProcesses = [],
   errorLogs,
   serverLog,
-  metrics,
+  emailDelivery = { stats: { total: 0, sent: 0, in_process: 0, failed: 0 }, emails: [] },
+  metrics = {},
+  actionCounts = { all: 0, actions: 0, navigation: 0 },
   ipGroups = { data: [], links: [] },
   filters = {},
 }) {
-  const [activeTab, setActiveTab] = useState(filters.tab || "audit"); // audit, incomplete, errors, server_log
+  const [activeTab, setActiveTab] = useState(filters.tab || "audit"); // audit, incomplete, errors, email_logs, server_log
   const [viewMode, setViewMode] = useState(filters.view_mode || "list"); // list, ip_groups
   const [search, setSearch] = useState(filters.search || "");
   const [moduleFilter, setModuleFilter] = useState(filters.module || "all");
   const [statusFilter, setStatusFilter] = useState(filters.status || "all");
   const [actorTypeFilter, setActorTypeFilter] = useState(filters.actor_type || "all"); // all, candidate, admin, system
   const [platformFilter, setPlatformFilter] = useState(filters.platform || "all"); // all, web, app, api
+  const [activityTypeFilter, setActivityTypeFilter] = useState(filters.activity_type || "all"); // all, actions, navigation
   const [ipFilter, setIpFilter] = useState(filters.ip || "");
+
+  // Email delivery filters
+  const [emailStatusFilter, setEmailStatusFilter] = useState("all"); // all, sent, in_process, failed
+  const [emailSearch, setEmailSearch] = useState("");
+
+  // Live Real-Time Sync controls
+  const [liveEnabled, setLiveEnabled] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() => new Date());
   
   // Date & Month filter state
   const [filterMode, setFilterMode] = useState(filters.filter_mode || "all"); // all, month, date_range, preset
@@ -94,6 +113,7 @@ export default function Logs({
         status: customParams.status !== undefined ? customParams.status : statusFilter,
         actor_type: customParams.actor_type !== undefined ? customParams.actor_type : actorTypeFilter,
         platform: customParams.platform !== undefined ? customParams.platform : platformFilter,
+        activity_type: customParams.activity_type !== undefined ? customParams.activity_type : activityTypeFilter,
         ip: customParams.ip !== undefined ? customParams.ip : ipFilter,
         filter_mode: customParams.filter_mode !== undefined ? customParams.filter_mode : filterMode,
         month: customParams.month !== undefined ? customParams.month : selectedMonth,
@@ -125,6 +145,7 @@ export default function Logs({
     moduleFilter !== "all" ||
     statusFilter !== "all" ||
     platformFilter !== "all" ||
+    activityTypeFilter !== "all" ||
     ipFilter ||
     filterMode !== "all" ||
     preset !== "all"
@@ -136,6 +157,7 @@ export default function Logs({
     setModuleFilter("all");
     setStatusFilter("all");
     setPlatformFilter("all");
+    setActivityTypeFilter("all");
     setIpFilter("");
     setFilterMode("all");
     setPreset("all");
@@ -147,6 +169,7 @@ export default function Logs({
       module: "all",
       status: "all",
       platform: "all",
+      activity_type: "all",
       ip: "",
       filter_mode: "all",
       preset: "all",
@@ -160,19 +183,38 @@ export default function Logs({
     applyFilters({ tab });
   };
 
-  // Real-time live activity auto-refresh every 10s without full reload or losing scroll/state
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-      router.reload({
-        only: ["activities", "metrics", "errorLogs", "serverLog", "ipGroups"],
-        preserveScroll: true,
-        preserveState: true,
-      });
-    }, 10000);
+  const refreshLiveNow = () => {
+    setIsRefreshing(true);
+    router.reload({
+      only: ["activities", "incompleteProcesses", "errorLogs", "serverLog", "emailDelivery", "metrics", "actionCounts", "ipGroups"],
+      preserveScroll: true,
+      preserveState: true,
+      onFinish: () => {
+        setIsRefreshing(false);
+        setLastSyncedAt(new Date());
+      },
+    });
+  };
 
-    return () => clearInterval(timer);
-  }, []);
+  // Real-time live auto-refresh every 5s without losing scroll or state
+  useEffect(() => {
+    if (!liveEnabled) return undefined;
+
+    const triggerSync = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      refreshLiveNow();
+    };
+
+    const timer = setInterval(triggerSync, 5000);
+    const onLiveEvent = () => triggerSync();
+    window.addEventListener("ats:live-sync", onLiveEvent);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("ats:live-sync", onLiveEvent);
+    };
+  }, [liveEnabled]);
 
   const copyToClipboard = (text, id) => {
     navigator.clipboard.writeText(text);
@@ -296,6 +338,7 @@ export default function Logs({
     if (logSearch.trim()) {
       const q = logSearch.toLowerCase();
       return (
+        (log.friendly_summary || "").toLowerCase().includes(q) ||
         log.message.toLowerCase().includes(q) ||
         log.stack.toLowerCase().includes(q) ||
         log.timestamp.includes(q)
@@ -304,9 +347,42 @@ export default function Logs({
     return true;
   });
 
+  // Filter email delivery report rows
+  const filteredEmails = (emailDelivery?.emails || []).filter((em) => {
+    if (emailStatusFilter !== "all" && em.status !== emailStatusFilter) return false;
+    if (emailSearch.trim()) {
+      const q = emailSearch.toLowerCase();
+      return (
+        (em.recipient_email || "").toLowerCase().includes(q) ||
+        (em.recipient_name || "").toLowerCase().includes(q) ||
+        (em.subject || "").toLowerCase().includes(q) ||
+        (em.error_reason || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  // Helper to resolve readable page label for page_view / navigation entries
+  const resolveNavigationInfo = (item) => {
+    const details = item?.details || {};
+    const pageName =
+      details.page_name ||
+      details.page ||
+      (() => {
+        const m = (item?.description || "").match(/visited\s+(.+?)(?:\s+\(| on |\s*$)/i);
+        return m ? m[1].trim() : "Portal Page";
+      })();
+    const pagePath = details.path || details.url || "";
+    const extraFilters = [];
+    if (details.search) extraFilters.push(`Search: ${details.search}`);
+    if (details.category) extraFilters.push(`Category: ${details.category}`);
+    if (details.location) extraFilters.push(`Location: ${details.location}`);
+    return { pageName, pagePath, extraFilters };
+  };
+
   return (
     <>
-      <Head title="System Logs & Audit Trail - ATS Admin" />
+      <Head title="System Logs & Audit Trail - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
         {/* Top Header */}
@@ -317,20 +393,42 @@ export default function Logs({
                 <ScrollText className="w-5 h-5" />
               </div>
               <div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-xl font-black text-gray-900 tracking-tight">
                     System Logs & Audit Trail
                   </h2>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold shadow-2xs">
-                    <span className="relative flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
-                    </span>
-                    <span>Real-Time Sync</span>
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLiveEnabled((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold shadow-2xs cursor-pointer transition ${
+                      liveEnabled
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : "bg-gray-100 text-gray-600 border-gray-200"
+                    }`}
+                    title="Click to toggle 5s Real-Time Auto Sync"
+                  >
+                    {liveEnabled ? (
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
+                      </span>
+                    ) : (
+                      <Pause className="w-3 h-3" />
+                    )}
+                    <span>{liveEnabled ? "LIVE • 5s" : "Live Paused"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={refreshLiveNow}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-gray-200 hover:bg-gray-50 text-[11px] font-semibold text-gray-600 cursor-pointer"
+                    title="Sync now"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin text-blue-600" : ""}`} />
+                    <span>{lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+                  </button>
                 </div>
                 <p className="text-xs text-gray-500">
-                  Track who did what, incomplete workflows & system errors with Date & Month exports.
+                  Real-time audit actions, page visits, clear error insights, email delivery &amp; server logs.
                 </p>
               </div>
             </div>
@@ -363,14 +461,35 @@ export default function Logs({
         </div>
 
         {/* Metric Cards Row */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          <div
+            onClick={() => switchTab("audit")}
+            className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-3 cursor-pointer hover:border-blue-300 transition"
+          >
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
               <Activity className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Activities Today</p>
-              <h3 className="text-xl font-black text-gray-900">{metrics.total_activities_today}</h3>
+              <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Actions Today</p>
+              <h3 className="text-xl font-black text-gray-900">{metrics.real_actions_today ?? metrics.total_activities_today ?? 0}</h3>
+              <p className="text-[10px] text-gray-400">{metrics.page_views_today || 0} page visits</p>
+            </div>
+          </div>
+
+          <div
+            onClick={() => switchTab("email_logs")}
+            className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-2xs flex items-center gap-3 cursor-pointer hover:border-emerald-400 transition"
+          >
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+              <Mail className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">Emails Status</p>
+              <div className="flex items-center gap-1.5 text-xs font-black mt-0.5 flex-wrap">
+                <span className="text-emerald-700">{metrics.mail_sent || 0} Sent</span>
+                <span className="text-amber-600">· {metrics.mail_in_process || 0} Queue</span>
+                <span className="text-rose-600">· {metrics.mail_failed || 0} Fail</span>
+              </div>
             </div>
           </div>
 
@@ -383,7 +502,7 @@ export default function Logs({
             </div>
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-amber-600 uppercase tracking-wider">Incomplete Tasks</p>
-              <h3 className="text-xl font-black text-amber-900">{metrics.incomplete_count}</h3>
+              <h3 className="text-xl font-black text-amber-900">{metrics.incomplete_count || 0}</h3>
             </div>
           </div>
 
@@ -395,14 +514,15 @@ export default function Logs({
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold text-rose-600 uppercase tracking-wider">Errors (24 Hours)</p>
-              <h3 className="text-xl font-black text-rose-900">{metrics.errors_24h}</h3>
+              <p className="text-[11px] font-bold text-rose-600 uppercase tracking-wider">Errors (24h)</p>
+              <h3 className="text-xl font-black text-rose-900">{metrics.errors_24h || 0}</h3>
+              <p className="text-[10px] text-rose-500">{metrics.unresolved_errors || 0} unresolved</p>
             </div>
           </div>
 
           <div
             onClick={() => switchTab("server_log")}
-            className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-3 cursor-pointer hover:border-gray-400 transition"
+            className="bg-white p-4 rounded-2xl border border-gray-200 shadow-2xs flex items-center gap-3 cursor-pointer hover:border-gray-400 transition col-span-2 lg:col-span-1"
           >
             <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
               <Terminal className="w-5 h-5" />
@@ -434,6 +554,22 @@ export default function Logs({
 
           <button
             type="button"
+            onClick={() => switchTab("email_logs")}
+            className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer whitespace-nowrap ${
+              activeTab === "email_logs"
+                ? "border-emerald-600 text-emerald-700 bg-emerald-50/40 rounded-t-xl"
+                : "border-transparent text-gray-600 hover:text-gray-900 hover:border-gray-300"
+            }`}
+          >
+            <Mail className="w-4 h-4 text-emerald-600" />
+            <span>Email Delivery (Kis Ko Mail Gayi)</span>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+              {emailDelivery?.stats?.total || 0}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => switchTab("incomplete")}
             className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer whitespace-nowrap ${
               activeTab === "incomplete"
@@ -442,9 +578,9 @@ export default function Logs({
             }`}
           >
             <Clock className="w-4 h-4 text-amber-600" />
-            <span>Incomplete Processes (Aadhi Chhodi Process)</span>
+            <span>Incomplete Processes</span>
             <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">
-              {metrics.incomplete_count}
+              {metrics.incomplete_count || 0}
             </span>
           </button>
 
@@ -633,46 +769,78 @@ export default function Logs({
         {/* ========================================================================= */}
         {activeTab === "audit" && (
           <div className="space-y-4">
-            {/* View Mode Switcher Header Bar */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white rounded-2xl border border-gray-200 p-2.5 shadow-2xs">
-              <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode("list");
-                    applyFilters({ view_mode: "list" });
-                  }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    viewMode === "list"
-                      ? "bg-white text-gray-900 shadow-xs border border-gray-200"
-                      : "text-gray-600 hover:text-gray-900"
-                  }`}
-                >
-                  <Activity className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Activity List View</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 font-semibold text-slate-700">
-                    {activities?.total || 0}
-                  </span>
-                </button>
+            {/* View Mode + Activity Type Switcher Header Bar */}
+            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white rounded-2xl border border-gray-200 p-2.5 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode("list");
+                      applyFilters({ view_mode: "list" });
+                    }}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      viewMode === "list"
+                        ? "bg-white text-gray-900 shadow-xs border border-gray-200"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    <Activity className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Activity List</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 font-semibold text-slate-700">
+                      {activities?.total || 0}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode("ip_groups");
-                    applyFilters({ view_mode: "ip_groups" });
-                  }}
-                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    viewMode === "ip_groups"
-                      ? "bg-white text-indigo-900 shadow-xs border border-gray-200"
-                      : "text-gray-600 hover:text-gray-900"
-                  }`}
-                >
-                  <Network className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Group by IP Address</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 font-bold text-indigo-700 border border-indigo-200">
-                    {ipGroups?.total || 0} Groups
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode("ip_groups");
+                      applyFilters({ view_mode: "ip_groups" });
+                    }}
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      viewMode === "ip_groups"
+                        ? "bg-white text-indigo-900 shadow-xs border border-gray-200"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    <Network className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>By IP Address</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 font-bold text-indigo-700 border border-indigo-200">
+                      {ipGroups?.total || 0}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Activity Type Filter: Hide Page Views vs Show All vs Only Page Visits */}
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  {[
+                    { key: "actions", label: "Work Actions Only", count: actionCounts.actions },
+                    { key: "all", label: "All Logs", count: actionCounts.all },
+                    { key: "navigation", label: "Page Visits Only", count: actionCounts.navigation },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => {
+                        setActivityTypeFilter(opt.key);
+                        applyFilters({ activity_type: opt.key });
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        activityTypeFilter === opt.key
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-gray-600 hover:text-gray-900"
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                        activityTypeFilter === opt.key ? "bg-white/20 text-white" : "bg-white text-gray-700"
+                      }`}>
+                        {opt.count ?? 0}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Active IP filter tag if any */}
@@ -1044,8 +1212,22 @@ export default function Logs({
                                             <span className="block text-[10px] text-gray-400 uppercase">{rec.actor_type}</span>
                                           </td>
                                           <td className="px-3 py-2 whitespace-nowrap">
-                                            <span className="font-bold text-gray-800">{rec.action?.replace(/_/g, " ")}</span>
-                                            <span className="block text-[10px] uppercase text-gray-400">{rec.module}</span>
+                                            {rec.action === "page_view" || rec.module === "navigation" ? (
+                                              (() => {
+                                                const nav = resolveNavigationInfo(rec);
+                                                return (
+                                                  <div>
+                                                    <span className="font-bold text-blue-700">{nav.pageName}</span>
+                                                    {nav.pagePath && <span className="block text-[10px] font-mono text-gray-400">{nav.pagePath}</span>}
+                                                  </div>
+                                                );
+                                              })()
+                                            ) : (
+                                              <>
+                                                <span className="font-bold text-gray-800">{rec.action?.replace(/_/g, " ")}</span>
+                                                <span className="block text-[10px] uppercase text-gray-400">{rec.module}</span>
+                                              </>
+                                            )}
                                           </td>
                                           <td className="px-3 py-2 text-gray-700 max-w-[360px] truncate">
                                             {rec.description}
@@ -1181,34 +1363,70 @@ export default function Logs({
                                       </span>
                                     </div>
                                   )}
-                                  {(item.location || item.details?.location || item.details?.city) && (
-                                    <div className="mt-1 flex items-center gap-1">
-                                      <span
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
-                                        title={`Location: ${item.location || item.details?.location || item.details?.city}`}
-                                      >
-                                        <MapPin className="w-2.5 h-2.5 text-rose-500 shrink-0" />
-                                        <span className="truncate max-w-[130px]">
-                                          {item.location || item.details?.location || item.details?.city}
+                                  {(item.location || item.details?.location || item.details?.city || item.details?.area || (item.details?.latitude && item.details?.longitude)) && (
+                                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                                      {(item.location || item.details?.location || item.details?.city || item.details?.area) && (
+                                        <span
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                          title={`Location: ${[item.details?.area, item.details?.city].filter(Boolean).join(", ") || item.location || item.details?.location}`}
+                                        >
+                                          <MapPin className="w-2.5 h-2.5 text-rose-500 shrink-0" />
+                                          <span className="truncate max-w-[145px]">
+                                            {[item.details?.area, item.details?.city].filter(Boolean).join(", ") || item.location || item.details?.location}
+                                          </span>
                                         </span>
-                                      </span>
+                                      )}
+                                      {item.details?.latitude && item.details?.longitude && (
+                                        <span
+                                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                          title="GPS Coordinates (Lat, Lng)"
+                                        >
+                                          {Number(item.details.latitude).toFixed(4)}, {Number(item.details.longitude).toFixed(4)}
+                                        </span>
+                                      )}
                                     </div>
                                   )}
                                 </td>
 
-                                <td className="w-[160px] px-4 py-3 align-middle !whitespace-normal break-words">
-                                  <div className="font-bold text-gray-900 leading-tight">
-                                    {item.action.replace(/_/g, " ")}
-                                  </div>
-                                  <span className="inline-block mt-0.5 text-[10px] uppercase font-bold text-gray-400 tracking-wider">
-                                    {item.module}
-                                  </span>
+                                <td className="w-[210px] px-4 py-3 align-middle !whitespace-normal break-words">
+                                  {item.action === "page_view" || item.module === "navigation" ? (
+                                    (() => {
+                                      const { pageName, pagePath, extraFilters } = resolveNavigationInfo(item);
+                                      return (
+                                        <div className="space-y-1">
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 font-bold text-[11px] leading-tight">
+                                            <Globe className="w-3 h-3 shrink-0" />
+                                            <span>{pageName}</span>
+                                          </span>
+                                          {pagePath && (
+                                            <span className="block font-mono text-[10px] text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded w-fit max-w-full truncate">
+                                              {pagePath}
+                                            </span>
+                                          )}
+                                          {extraFilters.length > 0 && (
+                                            <span className="block text-[10px] text-indigo-700 font-semibold">
+                                              {extraFilters.join(" • ")}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })()
+                                  ) : (
+                                    <>
+                                      <div className="font-bold text-gray-900 leading-tight capitalize">
+                                        {item.action.replace(/_/g, " ")}
+                                      </div>
+                                      <span className="inline-block mt-0.5 text-[10px] uppercase font-bold text-gray-400 tracking-wider">
+                                        {item.module}
+                                      </span>
+                                    </>
+                                  )}
                                 </td>
 
-                                <td className="w-[420px] px-4 py-3 pr-4 align-middle !whitespace-normal break-words">
+                                <td className="w-[370px] px-4 py-3 pr-4 align-middle !whitespace-normal break-words">
                                   <div className="w-full whitespace-normal break-words">
                                     <p className="text-gray-800 font-medium leading-relaxed whitespace-normal break-words line-clamp-3">
-                                      {item.description}
+                                      {item.details?.action_summary ? `${item.details.action_summary} — ${item.description}` : item.description}
                                     </p>
                                     {item.ip_address && (
                                       <button
@@ -1486,29 +1704,68 @@ export default function Logs({
                 ) : (
                   errorLogs.data.map((err) => {
                     const isExpanded = expandedError === err.id;
+                    const sevBadge =
+                      err.severity === "critical"
+                        ? "bg-rose-100 text-rose-700 border-rose-200"
+                        : err.severity === "warning"
+                        ? "bg-amber-100 text-amber-800 border-amber-200"
+                        : "bg-slate-100 text-slate-700 border-slate-200";
                     return (
-                      <div key={err.id} className="p-4 hover:bg-gray-50/60 transition">
+                      <div key={err.id} className={`p-4 transition ${err.is_resolved ? "bg-emerald-50/20 opacity-80" : "hover:bg-gray-50/60"}`}>
                         <div
                           onClick={() => setExpandedError(isExpanded ? null : err.id)}
                           className="flex items-start justify-between gap-3 cursor-pointer"
                         >
-                          <div className="flex items-start gap-3 min-w-0">
-                            <span className="px-2 py-0.5 rounded-md font-mono font-bold text-xs bg-rose-100 text-rose-700 shrink-0">
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <span className={`px-2 py-0.5 rounded-md font-mono font-bold text-xs border shrink-0 ${sevBadge}`}>
                               {err.status_code || 500}
                             </span>
-                            <div className="min-w-0">
-                              <h4 className="font-bold text-gray-900 text-sm break-all">
-                                {err.message}
-                              </h4>
-                              <div className="flex items-center gap-2 mt-1 text-xs text-gray-500 flex-wrap">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h4 className="font-extrabold text-gray-900 text-sm">
+                                  {err.friendly_title || "System Error"}
+                                </h4>
+                                {err.is_resolved && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    <CheckCircle2 className="w-3 h-3" /> Resolved {err.resolved_by ? `by ${err.resolved_by}` : ""}
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Human-Readable Plain Explanation */}
+                              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 text-xs space-y-1">
+                                <p className="text-gray-800 font-semibold">
+                                  <span className="text-rose-600 font-bold">Kya Hua: </span>
+                                  {err.plain_explanation || err.message}
+                                </p>
+                                {err.suggested_fix && (
+                                  <p className="text-emerald-800 flex items-start gap-1">
+                                    <Wrench className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
+                                    <span><strong>Check Karein:</strong> {err.suggested_fix}</span>
+                                  </p>
+                                )}
+                                <p className="text-[11px] font-mono text-gray-600 break-all pt-0.5">
+                                  Technical Note: {err.message}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 text-xs text-gray-500 flex-wrap">
                                 {err.method && (
-                                  <span className="font-mono font-bold uppercase text-gray-700">
+                                  <span className="font-mono font-bold uppercase text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded text-[10px]">
                                     {err.method}
                                   </span>
                                 )}
                                 <span className="font-mono text-gray-600 truncate max-w-sm">
                                   {err.url || "N/A"}
                                 </span>
+                                {err.short_location && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="font-mono text-[11px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                      {err.short_location}
+                                    </span>
+                                  </>
+                                )}
                                 <span>•</span>
                                 <span>{new Date(err.created_at).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })} • {new Date(err.created_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true })}</span>
                                 {err.actor_name && (
@@ -1521,27 +1778,44 @@ export default function Logs({
                             </div>
                           </div>
 
-                          <div className="shrink-0 flex items-center gap-2">
+                          <div className="shrink-0 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                copyToClipboard(`${err.message}\n${err.trace}`, err.id);
-                              }}
-                              className="p-1.5 rounded-lg border border-gray-200 text-gray-500 hover:text-gray-800 bg-white"
-                              title="Copy Stack Trace"
+                              onClick={() => router.post(route("admin.logs.resolve-error", err.id), {}, { preserveScroll: true })}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
+                                err.is_resolved
+                                  ? "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                              }`}
+                            >
+                              {err.is_resolved ? "Reopen" : "Mark Resolved"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => copyToClipboard(`${err.friendly_title}\n${err.message}\n${err.trace}`, err.id)}
+                              className="p-1.5 rounded-lg border border-gray-200 text-gray-500 hover:text-gray-800 bg-white cursor-pointer"
+                              title="Copy Error & Stack Trace"
                             >
                               {copiedId === err.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                             </button>
-                            <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
+                            <button
+                              type="button"
+                              onClick={() => setExpandedError(isExpanded ? null : err.id)}
+                              className="p-1 text-gray-400 hover:text-gray-700 cursor-pointer"
+                              title="Toggle Technical Stack Trace"
+                            >
+                              <ChevronDown className={`w-4 h-4 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
+                            </button>
                           </div>
                         </div>
 
-                        {/* Stack Trace Preview */}
+                        {/* Technical Stack Trace Preview */}
                         {isExpanded && (
                           <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">
-                            <div className="text-xs text-gray-500">
-                              Location: <span className="font-mono font-bold text-gray-800">{err.file}:{err.line}</span>
+                            <div className="text-xs text-gray-500 flex flex-wrap gap-2">
+                              <span>Class: <strong className="font-mono text-gray-800">{err.exception_class || "Exception"}</strong></span>
+                              <span>•</span>
+                              <span>Full Path: <span className="font-mono font-bold text-gray-800">{err.file}:{err.line}</span></span>
                             </div>
                             <pre className="text-xs font-mono bg-slate-950 text-rose-400 p-4 rounded-xl overflow-x-auto max-h-72 leading-relaxed">
                               {err.trace || "No stack trace recorded."}
@@ -1582,36 +1856,231 @@ export default function Logs({
         )}
 
         {/* ========================================================================= */}
-        {/* TAB 4: SERVER LOG FILE (storage/logs/laravel.log) */}
+        {/* TAB 4: EMAIL DELIVERY TRACKER (Sent / In-Process / Failed + Recipients)   */}
+        {/* ========================================================================= */}
+        {activeTab === "email_logs" && (
+          <div className="space-y-4">
+            {/* Summary Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div
+                onClick={() => setEmailStatusFilter("all")}
+                className={`p-4 rounded-2xl border cursor-pointer transition ${
+                  emailStatusFilter === "all" ? "bg-slate-900 text-white border-slate-900" : "bg-white border-gray-200 hover:border-gray-400"
+                }`}
+              >
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${emailStatusFilter === "all" ? "text-slate-300" : "text-gray-400"}`}>Total Emails Tracked</p>
+                <h3 className="text-2xl font-black mt-1">{emailDelivery?.stats?.total || 0}</h3>
+              </div>
+
+              <div
+                onClick={() => setEmailStatusFilter("sent")}
+                className={`p-4 rounded-2xl border cursor-pointer transition ${
+                  emailStatusFilter === "sent" ? "bg-emerald-600 text-white border-emerald-600" : "bg-white border-emerald-200 hover:border-emerald-400"
+                }`}
+              >
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${emailStatusFilter === "sent" ? "text-emerald-100" : "text-emerald-700"}`}>Sent (Delivered ✅)</p>
+                <h3 className="text-2xl font-black mt-1">{emailDelivery?.stats?.sent || 0}</h3>
+              </div>
+
+              <div
+                onClick={() => setEmailStatusFilter("in_process")}
+                className={`p-4 rounded-2xl border cursor-pointer transition ${
+                  emailStatusFilter === "in_process" ? "bg-amber-600 text-white border-amber-600" : "bg-white border-amber-200 hover:border-amber-400"
+                }`}
+              >
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${emailStatusFilter === "in_process" ? "text-amber-100" : "text-amber-700"}`}>In-Process / Queued ⏳</p>
+                <h3 className="text-2xl font-black mt-1">{emailDelivery?.stats?.in_process || 0}</h3>
+              </div>
+
+              <div
+                onClick={() => setEmailStatusFilter("failed")}
+                className={`p-4 rounded-2xl border cursor-pointer transition ${
+                  emailStatusFilter === "failed" ? "bg-rose-600 text-white border-rose-600" : "bg-white border-rose-200 hover:border-rose-400"
+                }`}
+              >
+                <p className={`text-[11px] font-bold uppercase tracking-wider ${emailStatusFilter === "failed" ? "text-rose-100" : "text-rose-700"}`}>Failed / Skipped ❌</p>
+                <h3 className="text-2xl font-black mt-1">{emailDelivery?.stats?.failed || 0}</h3>
+              </div>
+            </div>
+
+            {/* Filter & Search Bar */}
+            <div className="bg-white rounded-2xl border border-gray-200 p-3.5 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between shadow-2xs">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { key: "all", label: `All (${emailDelivery?.stats?.total || 0})` },
+                  { key: "sent", label: `Sent (${emailDelivery?.stats?.sent || 0})` },
+                  { key: "in_process", label: `In-Process (${emailDelivery?.stats?.in_process || 0})` },
+                  { key: "failed", label: `Failed (${emailDelivery?.stats?.failed || 0})` },
+                ].map((pill) => (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setEmailStatusFilter(pill.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition ${
+                      emailStatusFilter === pill.key
+                        ? "bg-blue-600 text-white"
+                        : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+              <div className="relative sm:w-80">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="text"
+                  value={emailSearch}
+                  onChange={(e) => setEmailSearch(e.target.value)}
+                  placeholder="Search recipient email, name, subject..."
+                  className="w-full pl-9 pr-3 py-2 border border-gray-200 rounded-xl text-xs bg-gray-50 focus:bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* Email Recipients Table */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                    <tr>
+                      <th className="px-4 py-3">Time &amp; Source</th>
+                      <th className="px-4 py-3">Kis Ko Mail Gayi (Recipient)</th>
+                      <th className="px-4 py-3">Subject &amp; From</th>
+                      <th className="px-4 py-3 text-center">Delivery Status</th>
+                      <th className="px-4 py-3">Failure Reason (If Any)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredEmails.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-12 text-center text-gray-400">
+                          No email delivery records match this filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredEmails.map((em) => (
+                        <tr key={em.id} className="hover:bg-blue-50/30">
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span className="font-semibold text-gray-900 block">{em.time_display}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">
+                              {em.source}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="font-bold text-gray-900 block">{em.recipient_email}</span>
+                            {em.recipient_name && (
+                              <span className="text-[11px] text-emerald-700 font-semibold">{em.recipient_name}</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 max-w-sm">
+                            <span className="font-semibold text-gray-900 block break-words">{em.subject}</span>
+                            <span className="text-[11px] text-gray-400">
+                              From: {em.from_email} {em.template ? `• ${em.template}` : ""}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center whitespace-nowrap">
+                            {em.status === "sent" && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Sent
+                              </span>
+                            )}
+                            {em.status === "in_process" && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold text-[11px]">
+                                <Clock className="w-3.5 h-3.5" /> In-Process
+                              </span>
+                            )}
+                            {em.status === "failed" && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[11px]">
+                                <XCircle className="w-3.5 h-3.5" /> Failed
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 max-w-xs">
+                            {em.error_reason ? (
+                              <span className="text-rose-700 font-medium break-words block bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 text-[11px]">
+                                {em.error_reason}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB 5: SERVER LOG FILE (storage/logs/laravel.log) */}
         {/* ========================================================================= */}
         {activeTab === "server_log" && (
           <div className="space-y-4">
-            <div className="bg-slate-900 text-slate-200 rounded-2xl p-4 sm:p-5 shadow-lg border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-emerald-400 font-mono text-xs font-bold">
-                  <Terminal className="w-4 h-4" />
-                  <span>storage/logs/laravel.log</span>
+            <div className="bg-slate-900 text-slate-200 rounded-2xl p-4 sm:p-5 shadow-lg border border-slate-800 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-emerald-400 font-mono text-xs font-bold">
+                    <Terminal className="w-4 h-4" />
+                    <span>storage/logs/laravel.log</span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Size: <strong className="text-white">{serverLog?.file_size}</strong> • Lines: <strong className="text-white">{serverLog?.total_lines}</strong> • Last Updated: <strong className="text-white">{serverLog?.updated_at}</strong>
+                  </p>
                 </div>
-                <p className="text-xs text-slate-400 mt-1">
-                  Size: <strong className="text-white">{serverLog?.file_size}</strong> • Lines: <strong className="text-white">{serverLog?.total_lines}</strong> • Last Updated: <strong className="text-white">{serverLog?.updated_at}</strong>
-                </p>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => switchTab("email_logs")}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Mail className="w-3.5 h-3.5" /> Mail Recipients ({emailDelivery?.stats?.sent || 0} Sent / {emailDelivery?.stats?.in_process || 0} Queue / {emailDelivery?.stats?.failed || 0} Failed)
+                  </button>
+                  <a
+                    href={route("admin.logs.download-file")}
+                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download Log File
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleClearServerLog}
+                    className="px-3 py-1.5 bg-rose-600/80 hover:bg-rose-600 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Clear File
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <a
-                  href={route("admin.logs.download-file")}
-                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Download className="w-3.5 h-3.5" /> Download Log File
-                </a>
-                <button
-                  type="button"
-                  onClick={handleClearServerLog}
-                  className="px-3 py-1.5 bg-rose-600/80 hover:bg-rose-600 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Clear File
-                </button>
-              </div>
+              {/* Quick Summary Strip Inside Server File Tab */}
+              {serverLog?.counts && (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800 text-xs">
+                  <div className="bg-slate-800/80 rounded-xl px-3 py-2">
+                    <span className="text-[10px] text-slate-400 uppercase block">Errors</span>
+                    <strong className="text-rose-400 text-sm">{serverLog.counts.error || 0}</strong>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-xl px-3 py-2">
+                    <span className="text-[10px] text-slate-400 uppercase block">Warnings</span>
+                    <strong className="text-amber-400 text-sm">{serverLog.counts.warning || 0}</strong>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-xl px-3 py-2">
+                    <span className="text-[10px] text-slate-400 uppercase block">Info Events</span>
+                    <strong className="text-blue-400 text-sm">{serverLog.counts.info || 0}</strong>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-xl px-3 py-2">
+                    <span className="text-[10px] text-slate-400 uppercase block">Mails Sent ✅</span>
+                    <strong className="text-emerald-400 text-sm">{emailDelivery?.stats?.sent || serverLog.counts.mail_sent || 0}</strong>
+                  </div>
+                  <div className="bg-slate-800/80 rounded-xl px-3 py-2">
+                    <span className="text-[10px] text-slate-400 uppercase block">Mails Queue / Fail</span>
+                    <strong className="text-amber-300 text-sm">{emailDelivery?.stats?.in_process || 0} Queue · <span className="text-rose-400">{emailDelivery?.stats?.failed || serverLog.counts.mail_failed || 0} Fail</span></strong>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Filter controls */}
@@ -1620,7 +2089,7 @@ export default function Logs({
                 type="text"
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
-                placeholder="Search within server logs…"
+                placeholder="Search within server logs (email, error, path)…"
                 className="px-3 py-1.5 text-xs bg-white border border-gray-200 rounded-xl flex-1 outline-none focus:ring-2 focus:ring-blue-500"
               />
               <select
@@ -1653,6 +2122,11 @@ export default function Logs({
                           <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${badge}`}>
                             {entry.level}
                           </span>
+                          {entry.category === "mail" && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700 text-[10px] font-bold">
+                              EMAIL
+                            </span>
+                          )}
                           <span className="text-slate-400">{entry.timestamp}</span>
                         </div>
                         <button
@@ -1665,7 +2139,13 @@ export default function Logs({
                         </button>
                       </div>
 
-                      <p className="text-slate-200 font-semibold break-all leading-relaxed">
+                      {entry.friendly_summary && (
+                        <p className="text-white font-sans font-semibold text-xs leading-snug">
+                          {entry.friendly_summary}
+                        </p>
+                      )}
+
+                      <p className="text-slate-400 text-[11px] break-all leading-relaxed">
                         {entry.message}
                       </p>
 

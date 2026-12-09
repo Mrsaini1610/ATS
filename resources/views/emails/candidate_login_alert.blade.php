@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Welcome Back! Login Alert - ATS</title>
+    <title>Welcome Back! Login Alert - ATS TECHNOLOGY PVT LTD</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1E293B;">
     <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; margin: 30px auto; background-color: #FFFFFF; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.06); border: 1px solid #E2E8F0;">
@@ -27,7 +27,7 @@
                     Hello {{ $candidateName }},
                 </p>
                 <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.65; color: #475569;">
-                    We noticed a new sign-in to your <strong>ATS Recruitment</strong> candidate account. We send this alert to help keep your account secure.
+                    We noticed a new sign-in to your <strong>ATS TECHNOLOGY PVT LTD</strong> candidate account. We send this alert to help keep your account secure.
                 </p>
 
                 <!-- Login Details Box -->
@@ -68,7 +68,7 @@
                     <tr>
                         <td align="center">
                             <a href="{{ $websiteUrl ?? 'https://atstechnologyhiring.com' }}" style="display: inline-block; background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%); color: #FFFFFF; font-size: 14.5px; font-weight: 700; text-decoration: none; padding: 13px 32px; border-radius: 10px; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);">
-                                Continue to ATS Platform →
+                                Continue to ATS TECHNOLOGY PVT LTD →
                             </a>
                         </td>
                     </tr>
@@ -85,7 +85,7 @@
         <tr>
             <td style="background-color: #F8FAFC; padding: 20px 30px; border-top: 1px solid #E2E8F0; text-align: center; font-size: 12px; color: #94A3B8; line-height: 1.6;">
                 <p style="margin: 0 0 4px; font-weight: 600; color: #64748B;">
-                    ATS Technology Hiring
+                    ATS TECHNOLOGY PVT LTD
                 </p>
                 <p style="margin: 0;">
                     Official Portal: <a href="{{ $websiteUrl ?? 'https://atstechnologyhiring.com' }}" style="color: #2563EB; text-decoration: none; font-weight: 600;">atstechnologyhiring.com</a>

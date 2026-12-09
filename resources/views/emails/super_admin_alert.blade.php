@@ -32,7 +32,7 @@
                     {{ $alertTitle ?? 'System Notification' }}
                 </div>
                 <p style="margin: 0 0 20px; font-size: 15px; line-height: 1.6; color: #334155;">
-                    {{ $alertMessage ?? 'An activity has taken place on the ATS platform.' }}
+                    {{ $alertMessage ?? 'An activity has taken place on ATS TECHNOLOGY PVT LTD.' }}
                 </p>
 
                 @if(!empty($details) && is_array($details))

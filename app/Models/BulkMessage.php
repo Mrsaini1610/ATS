@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 class BulkMessage extends Model
 {
+    use ResolvesUuidOrIdRouteBinding;
     protected $fillable = [
         'uuid',
         'channel',
@@ -30,5 +32,10 @@ class BulkMessage extends Model
     public function sender()
     {
         return $this->belongsTo(Admin::class, 'sent_by');
+    }
+
+    public function getRouteKeyName(): string
+    {
+        return 'uuid';
     }
 }

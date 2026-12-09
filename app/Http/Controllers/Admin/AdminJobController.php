@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\JobPost;
+use App\Models\JobCandidateContact;
 use App\Models\Admin;
 use App\Models\Category;
 use App\Models\Company;
@@ -43,7 +44,7 @@ class AdminJobController extends Controller
             $scope = 'your';
         }
 
-        $query = JobPost::with(['creator:id,name', 'assignedMember:id,name', 'category:id,name', 'companyRelation:uuid,name,location'])
+        $query = JobPost::with(['creator:id,uuid,name', 'assignedMember:id,uuid,name', 'category:id,uuid,name', 'companyRelation:uuid,name,location'])
             ->withCount('applications')
             ->latest();
 
@@ -77,7 +78,11 @@ class AdminJobController extends Controller
             ])
             ->get();
 
-        $jobs = $query->get()->map(function ($job) use ($candidateLocations) {
+        $contactedCountsByJob = JobCandidateContact::selectRaw('job_post_id, COUNT(*) as cnt')
+            ->groupBy('job_post_id')
+            ->pluck('cnt', 'job_post_id');
+
+        $jobs = $query->get()->map(function ($job) use ($candidateLocations, $contactedCountsByJob) {
             $salaryType = $job->salary_type ?: 'monthly';
             $unitLabel = match (strtolower((string) $salaryType)) {
                 'monthly'    => 'month',
@@ -134,7 +139,7 @@ class AdminJobController extends Controller
             }
 
             return [
-                'id'                        => $job->id,
+                'id'                        => $job->uuid,
                 'uuid'                      => $job->uuid,
                 'title'                     => $job->title,
                 'company'                   => $job->companyRelation?->name ?? $job->company ?? 'N/A',
@@ -180,20 +185,30 @@ class AdminJobController extends Controller
                 'requirements'              => is_array($job->qualifications) ? $job->qualifications : (json_decode($job->qualifications, true) ?: []),
                 'qualifications'            => is_array($job->qualifications) ? $job->qualifications : (json_decode($job->qualifications, true) ?: []),
                 'benefits'                  => is_array($job->perks) ? $job->perks : [],
+                'required_documents'        => is_array($job->required_documents) ? $job->required_documents : (json_decode($job->required_documents ?? '[]', true) ?: []),
+                'offer_letter_terms'        => $job->offer_letter_terms,
                 'assets'                    => is_array($job->assets) ? $job->assets : (json_decode($job->assets, true) ?: []),
                 'certifications'            => is_array($job->certifications) ? $job->certifications : (json_decode($job->certifications, true) ?: []),
                 'preferred_industries'      => is_array($job->preferred_industries) ? $job->preferred_industries : (json_decode($job->preferred_industries, true) ?: []),
                 'contact_person'            => $job->contact_person,
                 'contact_phone'             => $job->contact_phone,
                 'contact_email'             => $job->contact_email,
-                'assigned_team_member_uuid' => $job->assignedMember ? (string) ($job->assignedMember->uuid ?? $job->assignedMember->id) : null,
-                'assigned_team_member_id'   => $job->assigned_to,
+                'assigned_team_member_uuid' => $job->assignedMember?->uuid,
+                'assigned_team_member_id'   => $job->assignedMember?->uuid,
                 'assigned_team_member_name' => $job->assignedMember?->name,
                 'nearby_candidates_count'   => $nearbyCandidatesCount,
+                'contacted_candidates_count' => (int) ($contactedCountsByJob[$job->id] ?? 0),
             ];
         });
 
-        $teamMembers = $this->getAssignableTeamMembers($user);
+        $teamMembers = $this->getAssignableTeamMembers($user)->map(fn($m) => [
+            'id'    => $m->uuid,
+            'uuid'  => $m->uuid,
+            'name'  => $m->name,
+            'email' => $m->email,
+            'phone' => $m->phone,
+            'role'  => $m->role,
+        ]);
 
         return Inertia::render('Admin/Jobs', [
             'jobs'        => $jobs,
@@ -211,22 +226,24 @@ class AdminJobController extends Controller
             ->where('status', 'active')
             ->get()
             ->map(fn($c) => [
-                'id'            => $c->id,
+                'id'            => $c->uuid,
+                'uuid'          => $c->uuid,
                 'name'          => $c->name,
                 'icon'          => $c->icon ?? '📁',
-                'subcategories' => $c->subcategories->map(fn($s) => ['id' => $s->id, 'name' => $s->name])
+                'subcategories' => $c->subcategories->map(fn($s) => ['id' => $s->uuid, 'uuid' => $s->uuid, 'name' => $s->name])
             ]);
 
         $companies = Company::where('status', 'active')->select('uuid', 'name', 'location')->get();
 
-        $skills = Skill::where('status', 1)->select('id', 'name')->get()->map(fn($s) => [
-            'id' => $s->id,
-            'name' => $s->name,
-            'demand' => 'high'
+        $skills = Skill::where('status', 1)->select('uuid', 'name')->get()->map(fn($s) => [
+            'id'     => $s->uuid,
+            'uuid'   => $s->uuid,
+            'name'   => $s->name,
+            'demand' => 'high',
         ]);
 
         $teamMembers = $this->getAssignableTeamMembers($user)->map(fn($m) => [
-            'id' => $m->id,
+            'id' => $m->uuid,
             'uuid' => $m->uuid,
             'name' => $m->name,
             'email' => $m->email,
@@ -296,8 +313,8 @@ class AdminJobController extends Controller
             'company_size'         => $company->company_size ?? '1 - 10 employees',
             'company_address'      => $request->input('companyAddress', $validated['location']),
             'location'             => $validated['location'],
-            'category_id'          => $request->input('categoryId') ?: null,
-            'sub_category_id'      => $request->input('subCategoryId') ?: null,
+            'category_id'          => ($cat = \App\Models\Category::findByUuidOrId($request->input('categoryId')))?->id,
+            'sub_category_id'      => ($subCat = \App\Models\Subcategory::findByUuidOrId($request->input('subCategoryId')))?->id,
             'description'          => $validated['desc'],
             'min_salary'           => max(0, (float) $validated['salaryMin']),
             'max_salary'           => max(0, (float) $validated['salaryMax']),
@@ -317,6 +334,9 @@ class AdminJobController extends Controller
             'badge'                => $request->input('isHot') ? 'hot' : 'standard',
             'skills'               => $skills,
             'languages'            => $request->input('languages', []),
+            'perks'                => $request->input('perks', []),
+            'required_documents'   => is_array($request->input('requiredDocuments')) ? array_values(array_filter(array_map('trim', $request->input('requiredDocuments')))) : null,
+            'offer_letter_terms'   => $request->input('offerLetterTerms') ?: null,
             'qualifications'       => $request->input('qualifications', []),
             'assets'               => $request->input('assets', []),
             'certifications'       => $request->input('certifications', []),
@@ -442,7 +462,13 @@ class AdminJobController extends Controller
     public function destroy(Request $request, $uuid)
     {
         $user = auth('admin')->user();
-        $job = JobPost::where('uuid', $uuid)->orWhere('id', $uuid)->firstOrFail();
+        $job = JobPost::where(function ($q) use ($uuid) {
+            if (ctype_digit((string) $uuid)) {
+                $q->where('uuid', $uuid)->orWhere('id', (int) $uuid);
+            } else {
+                $q->where('uuid', $uuid);
+            }
+        })->firstOrFail();
 
         $canDelete = $user->isSuperAdmin()
             || ($job->assigned_to && $job->assigned_to == $user->id)
@@ -485,8 +511,14 @@ class AdminJobController extends Controller
 
         $adminId = null;
         if (!empty($validated['team_member_uuid'])) {
-            $admin = Admin::where('uuid', $validated['team_member_uuid'])
-                ->orWhere('id', $validated['team_member_uuid'])
+            $tmKey = (string) $validated['team_member_uuid'];
+            $admin = Admin::where(function ($q) use ($tmKey) {
+                    if (ctype_digit($tmKey)) {
+                        $q->where('uuid', $tmKey)->orWhere('id', (int) $tmKey);
+                    } else {
+                        $q->where('uuid', $tmKey);
+                    }
+                })
                 ->first();
 
             if ($user->isAdmin() && $admin) {
@@ -501,8 +533,9 @@ class AdminJobController extends Controller
 
         if ($adminId) {
             try {
-                MailService::notifyAdmin($adminId, "Job Assigned: {$job->title}", "You have been assigned to manage '{$job->title}'.", ['job_id' => $job->id]);
-                MailService::notifySuperAdmin("Job Assigned to Team Member", "Job '{$job->title}' assigned to team member ID {$adminId}.", ['job_id' => $job->id]);
+                $jobUrl = url('/admin/jobs?job=' . urlencode($job->uuid));
+                MailService::notifyAdmin($adminId, "Job Assigned: {$job->title}", "You have been assigned to manage '{$job->title}'.", ['type' => 'job_assigned', 'job_id' => $job->id, 'job_uuid' => $job->uuid], true, $jobUrl);
+                MailService::notifySuperAdmin("Job Assigned to Team Member", "Job '{$job->title}' assigned to team member ID {$adminId}.", ['type' => 'job_assigned', 'job_id' => $job->id, 'job_uuid' => $job->uuid], $jobUrl);
             } catch (\Throwable $e) {}
         }
 
@@ -530,7 +563,13 @@ class AdminJobController extends Controller
      */
     public function nearbyCandidates(Request $request, $uuid)
     {
-        $job = JobPost::where('uuid', $uuid)->orWhere('id', $uuid)->firstOrFail();
+        $job = JobPost::where(function ($q) use ($uuid) {
+            if (ctype_digit((string) $uuid)) {
+                $q->where('uuid', $uuid)->orWhere('id', (int) $uuid);
+            } else {
+                $q->where('uuid', $uuid);
+            }
+        })->firstOrFail();
 
         $jobLat = $job->latitude ? (float) $job->latitude : null;
         $jobLng = $job->longitude ? (float) $job->longitude : null;
@@ -579,6 +618,10 @@ class AdminJobController extends Controller
             ->filter()
             ->toArray();
 
+        $contactsByUserId = JobCandidateContact::where('job_post_id', $job->id)
+            ->get()
+            ->keyBy('user_id');
+
         $nearbyCandidates = [];
 
         foreach ($users as $user) {
@@ -606,9 +649,6 @@ class AdminJobController extends Controller
             }
 
             if ($isWithinRadius) {
-                // Determine platform
-                $hasWeb = !empty($user->web_last_active) || ($user->registered_from ?? 'web') === 'web';
-                $hasApp = !empty($user->app_last_active) || ($user->registered_from ?? null) === 'app';
                 if (!empty($user->web_last_active) && !empty($user->app_last_active)) {
                     $candPlatform = 'both';
                 } elseif (!empty($user->app_last_active) || ($user->registered_from ?? null) === 'app') {
@@ -621,12 +661,23 @@ class AdminJobController extends Controller
                     continue;
                 }
 
+                $contactRecord = $contactsByUserId->get($user->id);
+                $isUnlocked = (bool) $contactRecord;
+                $rawPhone = (string) ($user->phone ?: '');
+                $maskedPhone = $rawPhone !== ''
+                    ? (strlen($rawPhone) > 4 ? str_repeat('*', max(4, strlen($rawPhone) - 4)) . substr($rawPhone, -4) : '****')
+                    : '—';
+
                 $nearbyCandidates[] = [
-                    'id'             => $user->id,
+                    'id'             => $user->uuid,
                     'uuid'           => $user->uuid,
                     'name'           => $user->full_name ?: ($user->username ?: 'Candidate'),
-                    'phone'          => $user->phone ?: '—',
-                    'email'          => $user->email ?: '—',
+                    'phone'          => $isUnlocked ? ($rawPhone ?: '—') : null,
+                    'masked_phone'   => $maskedPhone,
+                    'has_phone'      => $rawPhone !== '',
+                    'is_unlocked'    => $isUnlocked,
+                    'contact_record' => $contactRecord ? $this->formatJobContactRecord($contactRecord, $user) : null,
+                    'email'          => $isUnlocked ? ($user->email ?: '—') : 'Locked',
                     'city'           => $user->city ?: '—',
                     'area'           => $user->area ?: '—',
                     'jobTitle'       => $user->job_title ?: 'Candidate',
@@ -651,10 +702,12 @@ class AdminJobController extends Controller
             return $a['distance'] <=> $b['distance'];
         });
 
+        $contactSummary = $this->buildPostContactSummary($job);
+
         return response()->json([
-            'success'    => true,
-            'job'        => [
-                'id'        => $job->id,
+            'success'         => true,
+            'job'             => [
+                'id'        => $job->uuid,
                 'uuid'      => $job->uuid,
                 'title'     => $job->title,
                 'company'   => $job->companyRelation?->name ?? $job->company ?? 'N/A',
@@ -663,8 +716,226 @@ class AdminJobController extends Controller
                 'longitude' => $jobLng,
                 'radius'    => $radiusKm,
             ],
-            'total'      => count($nearbyCandidates),
-            'candidates' => $nearbyCandidates,
+            'total'           => count($nearbyCandidates),
+            'candidates'      => $nearbyCandidates,
+            'contacted_list'  => $contactSummary['list'],
+            'contacted_stats' => $contactSummary['stats'],
+        ]);
+    }
+
+    protected function resolveJobAndCandidate(string $jobUuid, string $candidateUuid): array
+    {
+        $job = JobPost::where(function ($q) use ($jobUuid) {
+            if (ctype_digit($jobUuid)) {
+                $q->where('uuid', $jobUuid)->orWhere('id', (int) $jobUuid);
+            } else {
+                $q->where('uuid', $jobUuid);
+            }
+        })->firstOrFail();
+
+        $candidate = User::where(function ($q) use ($candidateUuid) {
+            if (ctype_digit($candidateUuid)) {
+                $q->where('uuid', $candidateUuid)->orWhere('id', (int) $candidateUuid);
+            } else {
+                $q->where('uuid', $candidateUuid);
+            }
+        })->firstOrFail();
+
+        return [$job, $candidate];
+    }
+
+    protected function formatJobContactRecord(JobCandidateContact $c, ?User $user = null): array
+    {
+        $tz = config('app.timezone', 'Asia/Kolkata');
+        $cand = $user ?: $c->candidate;
+        $statuses = JobCandidateContact::RESPONSE_STATUSES;
+        return [
+            'uuid'                       => $c->uuid,
+            'candidate_uuid'             => $c->candidate_uuid ?: $cand?->uuid,
+            'candidate_name'             => $c->candidate_name ?: ($cand?->full_name ?: 'Candidate'),
+            'candidate_phone'            => $c->candidate_phone ?: ($cand?->phone ?: '—'),
+            'email'                      => $cand?->email ?: '—',
+            'city'                       => $cand?->city ?: '—',
+            'area'                       => $cand?->area ?: '—',
+            'unlocked_by_name'           => $c->unlocked_by_name ?: 'Admin',
+            'unlocked_at_label'          => $c->unlocked_at ? $c->unlocked_at->timezone($tz)->format('d M Y, h:i A') : '—',
+            'whatsapp_clicked_at_label'  => $c->whatsapp_clicked_at ? $c->whatsapp_clicked_at->timezone($tz)->format('d M Y, h:i A') : null,
+            'call_clicked_at_label'      => $c->call_clicked_at ? $c->call_clicked_at->timezone($tz)->format('d M Y, h:i A') : null,
+            'last_channel'               => $c->last_channel,
+            'contact_count'              => (int) $c->contact_count,
+            'response_status'            => $c->response_status ?: 'pending',
+            'response_label'             => $statuses[$c->response_status ?: 'pending'] ?? ucfirst(str_replace('_', ' ', (string) $c->response_status)),
+            'response_remark'            => $c->response_remark ?: '',
+            'response_updated_by_name'   => $c->response_updated_by_name,
+            'response_updated_at_label'  => $c->response_updated_at ? $c->response_updated_at->timezone($tz)->format('d M Y, h:i A') : null,
+        ];
+    }
+
+    protected function buildPostContactSummary(JobPost $job): array
+    {
+        $rows = JobCandidateContact::with('candidate:id,uuid,full_name,phone,email,city,area')
+            ->where('job_post_id', $job->id)
+            ->latest('updated_at')
+            ->latest('id')
+            ->get();
+
+        $list = $rows->map(fn($c) => $this->formatJobContactRecord($c))->values()->all();
+
+        return [
+            'list'  => $list,
+            'stats' => [
+                'total'          => $rows->count(),
+                'pending'        => $rows->where('response_status', 'pending')->count(),
+                'interested'     => $rows->where('response_status', 'interested')->count(),
+                'call_back'      => $rows->where('response_status', 'call_back')->count(),
+                'not_picked'     => $rows->where('response_status', 'not_picked')->count(),
+                'not_interested' => $rows->where('response_status', 'not_interested')->count(),
+                'scheduled'      => $rows->where('response_status', 'scheduled')->count(),
+            ],
+        ];
+    }
+
+    /**
+     * Unlock candidate direct contact (WhatsApp/Call) permanently for a specific Job Post.
+     */
+    public function unlockCandidateContact(Request $request, $uuid)
+    {
+        $validated = $request->validate([
+            'candidate_uuid' => 'required|string',
+            'channel'        => 'nullable|in:unlock,whatsapp,call',
+        ]);
+
+        $admin = auth('admin')->user();
+        [$job, $candidate] = $this->resolveJobAndCandidate((string) $uuid, (string) $validated['candidate_uuid']);
+        $channel = $validated['channel'] ?? 'unlock';
+
+        $contact = JobCandidateContact::where('job_post_id', $job->id)
+            ->where('user_id', $candidate->id)
+            ->first();
+
+        $isNewUnlock = false;
+        if (!$contact) {
+            $isNewUnlock = true;
+            $contact = JobCandidateContact::create([
+                'job_post_id'      => $job->id,
+                'job_uuid'         => $job->uuid,
+                'user_id'          => $candidate->id,
+                'candidate_uuid'   => $candidate->uuid,
+                'candidate_name'   => $candidate->full_name ?: ($candidate->username ?: 'Candidate'),
+                'candidate_phone'  => $candidate->phone,
+                'unlocked_by'      => $admin?->id,
+                'unlocked_by_name' => $admin?->name ?? 'Admin',
+                'unlocked_at'      => now(),
+                'whatsapp_clicked_at' => $channel === 'whatsapp' ? now() : null,
+                'call_clicked_at'     => $channel === 'call' ? now() : null,
+                'last_channel'     => $channel,
+                'contact_count'    => 1,
+                'response_status'  => 'pending',
+            ]);
+        } else {
+            $updates = [
+                'contact_count' => (int) $contact->contact_count + 1,
+            ];
+            if ($channel === 'whatsapp') {
+                $updates['whatsapp_clicked_at'] = $contact->whatsapp_clicked_at ?: now();
+                $updates['last_channel'] = $contact->call_clicked_at ? 'both' : 'whatsapp';
+            } elseif ($channel === 'call') {
+                $updates['call_clicked_at'] = $contact->call_clicked_at ?: now();
+                $updates['last_channel'] = $contact->whatsapp_clicked_at ? 'both' : 'call';
+            }
+            $contact->update($updates);
+            $contact->refresh();
+        }
+
+        AuditLogService::log(
+            action: $isNewUnlock ? 'job_candidate_contact_unlocked' : 'job_candidate_contact_clicked',
+            description: ($admin?->name ?? 'Admin') . " " . ($isNewUnlock ? 'unlocked' : 'contacted via ' . $channel) . " {$contact->candidate_name} for job '{$job->title}'.",
+            details: [
+                'job_uuid'       => $job->uuid,
+                'candidate_uuid' => $candidate->uuid,
+                'channel'        => $channel,
+            ],
+            module: 'jobs',
+            entity: $job,
+            status: 'success',
+            actor: $admin
+        );
+
+        $summary = $this->buildPostContactSummary($job);
+
+        return response()->json([
+            'success'         => true,
+            'is_unlocked'     => true,
+            'phone'           => $candidate->phone ?: '—',
+            'email'           => $candidate->email ?: '—',
+            'contact_record'  => $this->formatJobContactRecord($contact, $candidate),
+            'contacted_list'  => $summary['list'],
+            'contacted_stats' => $summary['stats'],
+        ]);
+    }
+
+    /**
+     * Save or update candidate's call/WhatsApp response & remark for a specific Job Post.
+     */
+    public function saveCandidateContactResponse(Request $request, $uuid)
+    {
+        $validated = $request->validate([
+            'candidate_uuid'  => 'required|string',
+            'response_status' => 'required|in:pending,interested,call_back,not_picked,not_interested,switched_off,wrong_number,scheduled',
+            'response_remark' => 'nullable|string|max:2000',
+        ]);
+
+        $admin = auth('admin')->user();
+        [$job, $candidate] = $this->resolveJobAndCandidate((string) $uuid, (string) $validated['candidate_uuid']);
+
+        $contact = JobCandidateContact::firstOrCreate(
+            [
+                'job_post_id' => $job->id,
+                'user_id'     => $candidate->id,
+            ],
+            [
+                'job_uuid'         => $job->uuid,
+                'candidate_uuid'   => $candidate->uuid,
+                'candidate_name'   => $candidate->full_name ?: ($candidate->username ?: 'Candidate'),
+                'candidate_phone'  => $candidate->phone,
+                'unlocked_by'      => $admin?->id,
+                'unlocked_by_name' => $admin?->name ?? 'Admin',
+                'unlocked_at'      => now(),
+                'last_channel'     => 'unlock',
+                'contact_count'    => 1,
+            ]
+        );
+
+        $contact->update([
+            'response_status'          => $validated['response_status'],
+            'response_remark'          => $validated['response_remark'] ?? null,
+            'response_updated_by'      => $admin?->id,
+            'response_updated_by_name' => $admin?->name ?? 'Admin',
+            'response_updated_at'      => now(),
+        ]);
+
+        AuditLogService::log(
+            action: 'job_candidate_response_saved',
+            description: ($admin?->name ?? 'Admin') . " logged response '{$validated['response_status']}' for {$contact->candidate_name} on '{$job->title}'.",
+            details: [
+                'job_uuid'        => $job->uuid,
+                'candidate_uuid'  => $candidate->uuid,
+                'response_status' => $validated['response_status'],
+                'response_remark' => $validated['response_remark'] ?? null,
+            ],
+            module: 'jobs',
+            entity: $job,
+            status: 'success',
+            actor: $admin
+        );
+
+        $summary = $this->buildPostContactSummary($job);
+
+        return response()->json([
+            'success'         => true,
+            'contact_record'  => $this->formatJobContactRecord($contact->fresh(), $candidate),
+            'contacted_list'  => $summary['list'],
+            'contacted_stats' => $summary['stats'],
         ]);
     }
 

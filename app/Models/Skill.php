@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 class Skill extends Model
 {
+    use ResolvesUuidOrIdRouteBinding;
     protected $fillable = [
         'uuid',
         'name',

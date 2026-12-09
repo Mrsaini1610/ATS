@@ -36,6 +36,29 @@ import { useUserCoords, getJobMinQualification, checkJobEligibility } from "@/Ut
 import EligibilityAlertModal from "@/Components/Candidate/EligibilityAlertModal";
 import ViewScrollIndicator from "@/Components/Common/ViewScrollIndicator";
 
+function WhatsAppIcon({ className = "w-3.5 h-3.5" }) {
+  return (
+    <svg className={`${className} fill-current shrink-0`} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12.03 2C6.5 2 2 6.48 2 12c0 1.82.49 3.6 1.41 5.15L2 22l4.98-1.36A9.97 9.97 0 0 0 12.03 22C17.56 22 22 17.52 22 12S17.56 2 12.03 2Zm5.84 14.12c-.25.7-1.45 1.34-2 1.42-.52.08-1.18.11-1.91-.12-.44-.14-1.01-.33-1.74-.64-3.06-1.32-5.06-4.41-5.21-4.61-.15-.2-1.24-1.65-1.24-3.15s.78-2.23 1.06-2.54c.28-.3.61-.38.82-.38.2 0 .41 0 .59.01.19.01.44-.07.69.53.25.61.86 2.1.94 2.25.08.15.13.33.03.53-.1.2-.15.33-.3.51-.15.18-.32.4-.46.54-.15.15-.31.32-.13.62.18.3.79 1.31 1.7 2.12 1.17 1.04 2.15 1.36 2.45 1.52.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.41-.25.69-.15.28.1 1.78.84 2.08.99.3.15.51.23.58.35.08.13.08.73-.17 1.43Z" />
+    </svg>
+  );
+}
+
+function buildContactWhatsAppUrl(job) {
+  const digits = String(job?.contact_phone || "").replace(/\D+/g, "");
+  if (!digits) return null;
+  const waNum = digits.length === 10 ? `91${digits}` : digits;
+  const text = `Hello ${job?.contact_person || "HR"}, I am interested in the '${job?.title || "Job"}' position at ${job?.company || "your company"}. Please share more details.`;
+  return `https://wa.me/${waNum}?text=${encodeURIComponent(text)}`;
+}
+
+function buildContactMailUrl(job) {
+  const email = String(job?.contact_email || "").trim();
+  if (!email) return null;
+  const subject = `Job Inquiry: ${job?.title || "Opening"} at ${job?.company || "Company"}`;
+  return `mailto:${email}?subject=${encodeURIComponent(subject)}`;
+}
+
 /* ── Login Gate Modal ── */
 function LoginGateModal({ action, onClose, onLogin }) {
   return (
@@ -513,31 +536,71 @@ function JobDetailPanel({
         )}
 
         {/* Recruiter Contact */}
-        {(job.contact_person || job.contact_phone || job.contact_email) && (
-          <div className="p-3.5 bg-gray-50 rounded-2xl border border-gray-100 space-y-1.5 text-xs text-gray-600">
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">
-              Recruiter Contact
-            </p>
-            {job.contact_person && (
-              <div className="flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-gray-400" />
-                <span>{job.contact_person}</span>
+        {(job.contact_person || job.contact_phone || job.contact_email) && (() => {
+          const waUrl = buildContactWhatsAppUrl(job);
+          const mailUrl = buildContactMailUrl(job);
+          return (
+            <div className="p-3.5 bg-gray-50 rounded-2xl border border-gray-100 space-y-2 text-xs text-gray-600">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">
+                  Recruiter Contact
+                </p>
+                <div className="flex items-center gap-1.5">
+                  {waUrl && (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`WhatsApp ${job.contact_person || "Contact Person"}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#25D366]/10 hover:bg-[#25D366] text-[#16a34a] hover:text-white border border-[#25D366]/30 text-[11px] font-bold transition"
+                    >
+                      <WhatsAppIcon className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                  {mailUrl && (
+                    <a
+                      href={mailUrl}
+                      title={`Mail ${job.contact_person || "Contact Person"}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-[11px] font-bold transition"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Mail</span>
+                    </a>
+                  )}
+                  {job.contact_phone && (
+                    <a
+                      href={`tel:${job.contact_phone}`}
+                      title={`Call ${job.contact_person || "Contact Person"}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-800 text-slate-700 hover:text-white border border-slate-200 text-[11px] font-bold transition"
+                    >
+                      <Phone className="w-3 h-3" />
+                      <span>Call</span>
+                    </a>
+                  )}
+                </div>
               </div>
-            )}
-            {job.contact_phone && (
-              <div className="flex items-center gap-1.5">
-                <Phone className="w-3.5 h-3.5 text-gray-400" />
-                <span>{job.contact_phone}</span>
-              </div>
-            )}
-            {job.contact_email && (
-              <div className="flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-gray-400" />
-                <span>{job.contact_email}</span>
-              </div>
-            )}
-          </div>
-        )}
+              {job.contact_person && (
+                <div className="flex items-center gap-1.5 font-semibold text-gray-800">
+                  <User className="w-3.5 h-3.5 text-gray-400" />
+                  <span>{job.contact_person}</span>
+                </div>
+              )}
+              {job.contact_phone && (
+                <a href={`tel:${job.contact_phone}`} className="flex items-center gap-1.5 hover:text-blue-600 transition w-fit">
+                  <Phone className="w-3.5 h-3.5 text-gray-400" />
+                  <span>{job.contact_phone}</span>
+                </a>
+              )}
+              {job.contact_email && (
+                <a href={mailUrl} className="flex items-center gap-1.5 hover:text-blue-600 transition w-fit">
+                  <Mail className="w-3.5 h-3.5 text-gray-400" />
+                  <span>{job.contact_email}</span>
+                </a>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Floating Bottom-Center Scroll Indicator Button (Down Arrow -> Up Arrow) */}
@@ -1181,7 +1244,7 @@ export default function JobListings({
 
   return (
     <>
-      <Head title="Find Jobs in India - ATS" />
+      <Head title="Find Jobs in India - ATS TECHNOLOGY PVT LTD" />
       <HomepageLayout hideFooter={Boolean(selectedJob)}>
         {/* Login Gate Modal */}
         {loginGateAction && (
@@ -1741,8 +1804,32 @@ export default function JobListings({
                                 )}
                               </div>
 
-                              {/* Right Action Button */}
+                              {/* Right Action Button: Contact Person Mail & WhatsApp icons + Details */}
                               <div className="flex items-center gap-1.5 shrink-0">
+                                {buildContactWhatsAppUrl(job) && (
+                                  <a
+                                    href={buildContactWhatsAppUrl(job)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={`WhatsApp ${job.contact_person || "Contact Person"} (${job.contact_phone})`}
+                                    aria-label={`WhatsApp ${job.contact_person || "Contact Person"}`}
+                                    className="w-7 h-7 rounded-lg bg-[#25D366]/10 hover:bg-[#25D366] text-[#16a34a] hover:text-white border border-[#25D366]/30 flex items-center justify-center transition shadow-2xs"
+                                  >
+                                    <WhatsAppIcon className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                                {buildContactMailUrl(job) && (
+                                  <a
+                                    href={buildContactMailUrl(job)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    title={`Mail ${job.contact_person || "Contact Person"} (${job.contact_email})`}
+                                    aria-label={`Mail ${job.contact_person || "Contact Person"}`}
+                                    className="w-7 h-7 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200 flex items-center justify-center transition shadow-2xs"
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
                                 {isLoggedIn && eligibility.isRestricted ? (
                                   <button
                                     type="button"

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>We Received Your Message - ATS Support</title>
+    <title>We Received Your Message - ATS TECHNOLOGY PVT LTD Support</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1E293B;">
     <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; margin: 30px auto; background-color: #FFFFFF; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.06); border: 1px solid #E2E8F0;">
@@ -12,7 +12,7 @@
             <td style="background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%); padding: 32px 30px; text-align: center;">
                 <div style="font-size: 32px; margin-bottom: 8px;">📩</div>
                 <div style="font-size: 22px; font-weight: 800; color: #FFFFFF; letter-spacing: -0.3px;">
-                    Thank You for Contacting ATS Support
+                    Thank You for Contacting ATS TECHNOLOGY PVT LTD Support
                 </div>
                 <div style="font-size: 13.5px; color: #E0F2FE; margin-top: 6px; font-weight: 500;">
                     We have received your message and will get back to you shortly
@@ -27,7 +27,7 @@
                     Hello {{ $name }},
                 </p>
                 <p style="margin: 0 0 20px; font-size: 14px; line-height: 1.65; color: #475569;">
-                    Thank you for reaching out to <strong>ATS Technology Hiring</strong> Support. Your inquiry has been received and assigned to our support team for review.
+                    Thank you for reaching out to <strong>ATS TECHNOLOGY PVT LTD</strong> Support. Your inquiry has been received and assigned to our support team for review.
                 </p>
 
                 <!-- Message Summary Box -->
@@ -72,7 +72,7 @@
         <tr>
             <td style="background-color: #F8FAFC; padding: 20px 30px; border-top: 1px solid #E2E8F0; text-align: center; font-size: 12px; color: #94A3B8; line-height: 1.6;">
                 <p style="margin: 0 0 4px; font-weight: 600; color: #64748B;">
-                    ATS Technology Hiring Support Team
+                    ATS TECHNOLOGY PVT LTD Support Team
                 </p>
                 <p style="margin: 0;">
                     Official Website: <a href="{{ $websiteUrl ?? 'https://atstechnologyhiring.com' }}" style="color: #0284C7; text-decoration: none; font-weight: 600;">atstechnologyhiring.com</a>

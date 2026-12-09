@@ -19,19 +19,23 @@ class CategoryController extends Controller
                 $query->withCount('jobPosts');
             }])
             ->withCount(['jobPosts', 'subcategories'])
+            ->orderByRaw('CASE WHEN COALESCE(sort_order, 0) > 0 THEN 0 ELSE 1 END')
+            ->orderBy('sort_order', 'asc')
             ->orderBy('id', 'asc') // Sequence ko proper rakhne ke liye
             ->get()
             ->map(function ($cat) {
                 return [
-                    'id'            => $cat->id,
+                    'id'            => $cat->uuid ?? (string) $cat->id,
                     'uuid'          => $cat->uuid ?? (string) $cat->id,
                     'name'          => $cat->name,
                     'slug'          => $cat->slug,
                     'icon'          => $cat->icon ?? '📁',
                     'status'        => $cat->status ?? 'active',
+                    'sort_order'    => (int) ($cat->sort_order ?? 0),
                     'job_count'     => $cat->job_posts_count ?? 0,
                     'subcategories' => $cat->subcategories->map(function ($sub) {
                         return [
+                            'id'        => $sub->uuid ?? (string) $sub->id,
                             'uuid'      => $sub->uuid ?? (string) $sub->id,
                             'name'      => $sub->name,
                             'status'    => $sub->status ?? 'active',
@@ -49,17 +53,19 @@ class CategoryController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'name'   => 'required|string|max:255|unique:categories,name',
-            'icon'   => 'nullable|string|max:50',
-            'status' => 'nullable|string|in:active,inactive',
+            'name'       => 'required|string|max:255|unique:categories,name',
+            'icon'       => 'nullable|string|max:50',
+            'status'     => 'nullable|string|in:active,inactive',
+            'sort_order' => 'nullable|integer|min:0|max:9999',
         ]);
 
         $category = Category::create([
-            'uuid'   => (string) \Illuminate\Support\Str::uuid(),
-            'name'   => $validated['name'],
-            'slug'   => Str::slug($validated['name']),
-            'icon'   => $validated['icon'] ?? '📁',
-            'status' => $validated['status'] ?? 'active',
+            'uuid'       => (string) \Illuminate\Support\Str::uuid(),
+            'name'       => $validated['name'],
+            'slug'       => Str::slug($validated['name']),
+            'icon'       => $validated['icon'] ?? '📁',
+            'status'     => $validated['status'] ?? 'active',
+            'sort_order' => (int) ($validated['sort_order'] ?? ((Category::max('sort_order') ?? 0) + 1)),
         ]);
 
         AuditLogService::log(
@@ -163,28 +169,56 @@ class CategoryController extends Controller
     public function update(Request $request, Category $category)
     {
         $validated = $request->validate([
-            'name'   => 'required|string|max:255',
-            'icon'   => 'nullable|string|max:50',
-            'status' => 'nullable|string|in:active,inactive',
+            'name'       => 'required|string|max:255',
+            'icon'       => 'nullable|string|max:50',
+            'status'     => 'nullable|string|in:active,inactive',
+            'sort_order' => 'nullable|integer|min:0|max:9999',
         ]);
 
         $oldName = $category->name;
         $category->update([
-            'name'   => $validated['name'],
-            'slug'   => Str::slug($validated['name']),
-            'icon'   => $validated['icon'] ?? $category->icon,
-            'status' => $validated['status'] ?? $category->status,
+            'name'       => $validated['name'],
+            'slug'       => Str::slug($validated['name']),
+            'icon'       => $validated['icon'] ?? $category->icon,
+            'status'     => $validated['status'] ?? $category->status,
+            'sort_order' => array_key_exists('sort_order', $validated) && $validated['sort_order'] !== null
+                ? (int) $validated['sort_order']
+                : $category->sort_order,
         ]);
 
         AuditLogService::log(
             'category_updated',
             "Admin updated category '{$oldName}' to '{$category->name}'.",
-            ['old_name' => $oldName, 'new_name' => $category->name, 'status' => $category->status],
+            ['old_name' => $oldName, 'new_name' => $category->name, 'status' => $category->status, 'sort_order' => $category->sort_order],
             'categories',
             $category
         );
 
         return redirect()->back()->with('success', 'Category successfully update ho gayi.');
+    }
+
+    public function reorder(Request $request)
+    {
+        $validated = $request->validate([
+            'orders'              => 'required|array|min:1',
+            'orders.*.uuid'       => 'required|string',
+            'orders.*.sort_order' => 'required|integer|min:0|max:9999',
+        ]);
+
+        foreach ($validated['orders'] as $row) {
+            Category::where('uuid', $row['uuid'])->update([
+                'sort_order' => (int) $row['sort_order'],
+            ]);
+        }
+
+        AuditLogService::log(
+            'categories_reordered',
+            'Admin updated custom category sort order for website Jobs scroller.',
+            ['count' => count($validated['orders'])],
+            'categories'
+        );
+
+        return redirect()->back()->with('success', 'Categories custom sort order saved! Jobs page scroller order updated.');
     }
 
     public function toggleStatus(Category $category)

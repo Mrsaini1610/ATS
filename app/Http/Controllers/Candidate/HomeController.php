@@ -190,6 +190,8 @@ class HomeController extends Controller
                 }
                 $q->take(6);
             }])
+            ->orderByRaw('CASE WHEN COALESCE(categories.sort_order, 0) > 0 THEN 0 ELSE 1 END')
+            ->orderBy('categories.sort_order', 'asc')
             ->orderByDesc('job_posts_count')
             ->orderBy('categories.name', 'asc')
             ->get()
@@ -198,7 +200,7 @@ class HomeController extends Controller
             })
             ->map(function ($cat) {
                 return [
-                    'id'            => $cat->id,
+                    'id'            => $cat->uuid,
                     'uuid'          => $cat->uuid,
                     'label'         => $cat->name,
                     'count'         => $cat->job_posts_count ?? 0,
@@ -281,7 +283,8 @@ class HomeController extends Controller
             ->get()
             ->map(function ($s) {
                 return [
-                    'id'       => $s->id,
+                    'id'       => $s->uuid,
+                    'uuid'     => $s->uuid,
                     'name'     => $s->name,
                     'category' => $s->category,
                     'demand'   => $s->demand ?: 'high',
@@ -316,6 +319,28 @@ class HomeController extends Controller
             ],
         ];
 
+        // 7B. ATS Partners Showcase (Dynamic from Admin -> ATS Partners)
+        $partners = \App\Models\AtsPartner::where('status', 'active')
+            ->orderByRaw('CASE WHEN COALESCE(sort_order, 0) > 0 THEN 0 ELSE 1 END')
+            ->orderBy('sort_order', 'asc')
+            ->orderBy('name', 'asc')
+            ->get()
+            ->map(function ($p) {
+                $logoUrl = $p->logo;
+                if ($logoUrl && !str_starts_with($logoUrl, 'http') && !str_starts_with($logoUrl, '/')) {
+                    $logoUrl = \Illuminate\Support\Facades\Storage::disk('public')->exists($logoUrl)
+                        ? asset('storage/' . $logoUrl)
+                        : null;
+                }
+                return [
+                    'uuid'        => $p->uuid,
+                    'name'        => $p->name,
+                    'logo'        => $logoUrl,
+                    'website_url' => $p->website_url,
+                ];
+            })
+            ->values();
+
         return Inertia::render('Candidate/Home', [
             'stats'           => $stats,
             'recentJobs'      => $recentJobs,
@@ -331,6 +356,7 @@ class HomeController extends Controller
             'topCompanies'    => $topCompanies,
             'trendingSkills'  => $trendingSkills,
             'testimonials'    => $testimonials,
+            'partners'        => $partners,
         ]);
     }
 
@@ -389,7 +415,7 @@ class HomeController extends Controller
                     : (is_array($job->requirements) ? $job->requirements : []));
 
             return [
-                'id'                   => $job->id,
+                'id'                   => $job->uuid,
                 'uuid'                 => $job->uuid,
                 'title'                => $job->title,
                 'company'              => $job->company,

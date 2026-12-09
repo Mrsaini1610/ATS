@@ -30,8 +30,8 @@ const INQUIRY_TOPICS = [
 
 const FAQS = [
   {
-    q: "Is applying to jobs on ATS.com 100% free?",
-    a: "Yes, absolutely! Job seekers are never charged any fees for searching, applying, or interviewing. ATS.com is committed to 100% free direct hiring."
+    q: "Is applying to jobs on ATS TECHNOLOGY PVT LTD 100% free?",
+    a: "Yes, absolutely! Job seekers are never charged any fees for searching, applying, or interviewing. ATS TECHNOLOGY PVT LTD is committed to 100% free direct hiring."
   },
   {
     q: "How soon can I expect a response from support?",
@@ -39,7 +39,7 @@ const FAQS = [
   },
   {
     q: "What should I do if an employer asks for money?",
-    a: "Never pay any money! Genuine employers on ATS.com never charge fees. Please immediately report the job or contact us via this form so our compliance team can take strict action."
+    a: "Never pay any money! Genuine employers on ATS TECHNOLOGY PVT LTD never charge fees. Please immediately report the job or contact us via this form so our compliance team can take strict action."
   },
   {
     q: "How can employers verify their company profile?",
@@ -124,10 +124,10 @@ export default function Contact() {
                     <h3 className="font-bold text-sm text-gray-900">Email Support</h3>
                     <p className="text-xs text-gray-500 mt-0.5">Response within 24 hours</p>
                     <a
-                      href="mailto:support@ats.com"
+                      href="mailto:support@atstechnologyhiring.com"
                       className="text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline block mt-1.5 truncate"
                     >
-                      support@ats.com
+                      support@atstechnologyhiring.com
                     </a>
                   </div>
                 </div>
@@ -180,7 +180,7 @@ export default function Contact() {
                   <span>100% Free Candidate Promise</span>
                 </div>
                 <p className="text-xs text-blue-900/80 leading-relaxed">
-                  ATS.com never charges fees from job seekers for job applications, screening, or interview calls. Report any third party demanding money directly to us.
+                  ATS TECHNOLOGY PVT LTD never charges fees from job seekers for job applications, screening, or interview calls. Report any third party demanding money directly to us.
                 </p>
               </div>
 

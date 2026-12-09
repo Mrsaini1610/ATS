@@ -137,7 +137,57 @@ export default function Header() {
   const [mounted, setMounted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(Number(auth?.unread_notifications_count || 0));
+  const [recentNotifs, setRecentNotifs] = useState([]);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
+
+  useEffect(() => {
+    setUnreadCount(Number(auth?.unread_notifications_count || 0));
+  }, [auth?.unread_notifications_count]);
+
+  useEffect(() => {
+    const onLiveSync = (e) => {
+      const detail = e?.detail;
+      if (!detail || detail.scope !== "candidate") return;
+      if (typeof detail.unread_count === "number") {
+        setUnreadCount(detail.unread_count);
+      }
+      if (Array.isArray(detail.recent)) {
+        setRecentNotifs(detail.recent);
+      }
+    };
+    window.addEventListener("ats:live-sync", onLiveSync);
+    return () => window.removeEventListener("ats:live-sync", onLiveSync);
+  }, []);
+
+  const openCandidateNotif = (item) => {
+    setNotifOpen(false);
+    if (!item) return;
+    if (!item.read) {
+      setUnreadCount((c) => Math.max(0, c - 1));
+      setRecentNotifs((prev) => prev.map((x) => (x.id === item.id ? { ...x, read: true } : x)));
+      fetch(`/notifications/mark-read/${encodeURIComponent(item.id)}?scope=candidate`, {
+        method: "POST",
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "",
+        },
+      }).catch(() => {});
+    }
+    if (item.action_url) {
+      try {
+        const parsed = new URL(item.action_url, window.location.origin);
+        if (parsed.origin === window.location.origin) {
+          router.visit(parsed.pathname + parsed.search + parsed.hash);
+        } else {
+          window.open(item.action_url, "_blank", "noopener,noreferrer");
+        }
+      } catch {
+        router.visit(item.action_url);
+      }
+    }
+  };
 
   // Active Header Display States
   const [selectedCityName, setSelectedCityName] = useState("Select City");
@@ -410,7 +460,7 @@ export default function Header() {
     );
   };
 
-  // 1. Initial Load: Check saved location from localStorage
+  // 1. Initial Load: Check saved location + auto-sync whenever permission is granted or location updates
   useEffect(() => {
     const savedLoc = localStorage.getItem("user_selected_location");
 
@@ -430,6 +480,38 @@ export default function Header() {
       localStorage.setItem("ats_user_lat", String(userLat));
       localStorage.setItem("ats_user_lng", String(userLng));
     }
+
+    const onExternalLocationChange = (e) => {
+      const d = e?.detail;
+      if (d?.city) {
+        setSelectedCityName(d.city);
+        setSelectedAreaName(d.area || "Select Area");
+      }
+    };
+    window.addEventListener("ats_location_changed", onExternalLocationChange);
+
+    let permStatus = null;
+    if (typeof window !== "undefined" && navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" })
+        .then((perm) => {
+          permStatus = perm;
+          if (perm.state === "granted" && !localStorage.getItem("user_selected_location")) {
+            requestCurrentLocation(false);
+          }
+          perm.onchange = () => {
+            if (perm.state === "granted") {
+              requestCurrentLocation(false);
+            }
+          };
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener("ats_location_changed", onExternalLocationChange);
+      if (permStatus) permStatus.onchange = null;
+    };
   }, [user]);
 
   // Open modal
@@ -589,24 +671,24 @@ export default function Header() {
     <header className="w-full bg-white/95 backdrop-blur-md border-b border-gray-100 sticky top-0 z-50 transition-all shadow-xs">
       <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
         {/* Left: Brand Logo */}
-        <Link href="/" aria-label="ATS Home" className="flex items-center gap-2.5 shrink-0 group">
+        <Link href="/" aria-label="ATS TECHNOLOGY PVT LTD Home" className="flex items-center gap-2.5 shrink-0 group">
           <img
-            src="/images/logo.png"
+            src="/images/logo.png?v=6"
             alt=""
             aria-hidden="true"
-            width={36}
-            height={36}
+            width={40}
+            height={40}
             onError={(e) => {
               e.currentTarget.style.display = "none";
             }}
-            className="h-9 w-9 object-contain rounded-xl transition-transform group-hover:scale-105"
+            className="h-9 w-9 sm:h-10 sm:w-10 object-contain rounded-xl shadow-sm transition-transform group-hover:scale-105"
           />
-          <div className="flex items-baseline gap-0.5">
-            <span className="text-xl font-black text-gray-900 tracking-tight">
+          <div className="flex flex-col leading-none">
+            <span className="text-[17px] sm:text-[18px] font-black text-[#0c3da4] tracking-tight leading-none">
               ATS
             </span>
-            <span className="text-sm font-extrabold text-blue-600">
-              .com
+            <span className="text-[8.5px] sm:text-[9px] font-extrabold text-slate-700 tracking-[0.14em] uppercase leading-none mt-1 whitespace-nowrap">
+              TECHNOLOGY PVT LTD
             </span>
           </div>
         </Link>
@@ -658,18 +740,75 @@ export default function Header() {
           {/* User Logged In */}
           {currentUser ? (
             <div className="flex items-center gap-2">
-              <Link
-                href="/notifications"
-                className="relative p-2 text-gray-500 hover:bg-gray-100 rounded-xl transition-colors"
-                title="Notifications"
-              >
-                <Bell className="w-5 h-5" />
-                {(auth?.unread_notifications_count > 0) && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-blue-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white shadow-xs">
-                    {auth.unread_notifications_count > 9 ? "9+" : auth.unread_notifications_count}
-                  </span>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((prev) => !prev)}
+                  className="relative p-2 text-gray-500 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
+                  title="Notifications"
+                >
+                  <Bell className="w-5 h-5" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-blue-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white shadow-xs">
+                      {unreadCount > 9 ? "9+" : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setNotifOpen(false)}
+                    />
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-gray-100 z-50 overflow-hidden">
+                      <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+                        <div>
+                          <p className="text-xs font-extrabold text-gray-900">Notifications</p>
+                          <p className="text-[11px] text-gray-500">{unreadCount} unread</p>
+                        </div>
+                        <Link
+                          href="/notifications"
+                          onClick={() => setNotifOpen(false)}
+                          className="text-xs font-bold text-blue-600 hover:text-blue-700"
+                        >
+                          View all →
+                        </Link>
+                      </div>
+
+                      <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+                        {recentNotifs.length === 0 ? (
+                          <div className="py-8 text-center text-xs text-gray-400">
+                            No recent notifications
+                          </div>
+                        ) : (
+                          recentNotifs.map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => openCandidateNotif(n)}
+                              className={`w-full text-left px-4 py-3 hover:bg-blue-50/60 transition flex items-start gap-2.5 cursor-pointer ${
+                                n.read ? "bg-white" : "bg-blue-50/40"
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${
+                                  n.read ? "bg-gray-300" : "bg-blue-600"
+                                }`}
+                              />
+                              <div className="flex-1 min-w-0">
+                                <p className="text-xs font-bold text-gray-900 line-clamp-1">{n.title}</p>
+                                <p className="text-[11px] text-gray-600 line-clamp-2 mt-0.5">{n.body}</p>
+                                <p className="text-[10px] text-gray-400 mt-1">{n.time_ago}</p>
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </>
                 )}
-              </Link>
+              </div>
 
               <div className="relative">
                 <button
@@ -1114,7 +1253,7 @@ export default function Header() {
         </div>,
         document.body
       )}
-      <RealtimeNotificationToast />
+      <RealtimeNotificationToast scope="candidate" />
     </header>
   );
 }

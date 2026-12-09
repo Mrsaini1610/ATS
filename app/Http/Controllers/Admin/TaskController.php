@@ -52,11 +52,11 @@ class TaskController extends Controller
             };
 
             return [
-                'id'             => $t->id,
+                'id'             => $t->uuid,
                 'uuid'           => $t->uuid,
                 'title'          => $t->title,
                 'description'    => $t->description ?? '',
-                'assignedTo'     => $t->member_id,
+                'assignedTo'     => $t->member?->uuid,
                 'assignedToName' => $t->member->name ?? 'Staff Member',
                 'assignedBy'     => $t->creator->name ?? 'Admin',
                 'priority'       => in_array($t->task_type, ['high', 'medium', 'low']) ? $t->task_type : 'medium',
@@ -77,7 +77,16 @@ class TaskController extends Controller
                 ->withCount('assignedTasks')
                 ->orderBy('assigned_tasks_count', 'asc')
                 ->orderBy('name', 'asc')
-                ->get(['id', 'name', 'role', 'phone', 'email']);
+                ->get(['id', 'uuid', 'name', 'role', 'phone', 'email'])
+                ->map(fn($m) => [
+                    'id'                   => $m->uuid,
+                    'uuid'                 => $m->uuid,
+                    'name'                 => $m->name,
+                    'role'                 => $m->role,
+                    'phone'                => $m->phone,
+                    'email'                => $m->email,
+                    'assigned_tasks_count' => $m->assigned_tasks_count ?? 0,
+                ]);
         } elseif ($admin->isAdmin()) {
             $teamMembers = Admin::where(function ($q) use ($admin) {
                     $q->where('created_by', $admin->id)->orWhere('id', $admin->id);
@@ -86,7 +95,16 @@ class TaskController extends Controller
                 ->withCount('assignedTasks')
                 ->orderBy('assigned_tasks_count', 'asc')
                 ->orderBy('name', 'asc')
-                ->get(['id', 'name', 'role', 'phone', 'email']);
+                ->get(['id', 'uuid', 'name', 'role', 'phone', 'email'])
+                ->map(fn($m) => [
+                    'id'                   => $m->uuid,
+                    'uuid'                 => $m->uuid,
+                    'name'                 => $m->name,
+                    'role'                 => $m->role,
+                    'phone'                => $m->phone,
+                    'email'                => $m->email,
+                    'assigned_tasks_count' => $m->assigned_tasks_count ?? 0,
+                ]);
         } else {
             $teamMembers = collect([]);
         }
@@ -96,7 +114,7 @@ class TaskController extends Controller
                 $q->whereNull('assigned_to')
                   ->orWhere('assigned_to', 0);
             })
-            ->select('id', 'uuid', 'title', 'company', 'location')
+            ->select('uuid', 'title', 'company', 'location')
             ->orderBy('created_at', 'desc');
 
         if ($admin->isAdmin()) {
@@ -107,7 +125,13 @@ class TaskController extends Controller
             $unassignedQuery->where('created_by', $admin->id);
         }
 
-        $unassignedJobs = $unassignedQuery->get();
+        $unassignedJobs = $unassignedQuery->get()->map(fn($j) => [
+            'id'       => $j->uuid,
+            'uuid'     => $j->uuid,
+            'title'    => $j->title,
+            'company'  => $j->company,
+            'location' => $j->location,
+        ]);
 
         // Distinct list of areas / cities from job posts
         $jobLocations = JobPost::whereNotNull('location')
@@ -133,18 +157,25 @@ class TaskController extends Controller
         $validated = $request->validate([
             'title'       => 'required|string|max:255',
             'description' => 'nullable|string',
-            'assignedTo'  => 'required|exists:admins,id',
+            'assignedTo'  => 'required|string',
             'priority'    => 'required|in:high,medium,low',
             'dueDate'     => 'nullable|date',
             'area'        => 'nullable|string|max:255',
             'notes'       => 'nullable|string',
-            'jobPostId'   => 'nullable|exists:job_posts,id',
+            'jobPostId'   => 'nullable|string',
         ]);
+
+        $assignee = Admin::findByUuidOrId($validated['assignedTo']);
+        if (!$assignee) {
+            return redirect()->back()->withErrors(['assignedTo' => 'Selected staff member is invalid.']);
+        }
+
+        $jobPost = !empty($validated['jobPostId']) ? JobPost::findByUuidOrId($validated['jobPostId']) : null;
 
         Task::create([
             'title'        => $validated['title'],
             'description'  => $validated['description'] ?? null,
-            'member_id'    => $validated['assignedTo'],
+            'member_id'    => $assignee->id,
             'created_by'   => auth('admin')->id(),
             'start_date'   => now()->toDateString(),
             'end_date'     => $validated['dueDate'] ?? null,
@@ -155,9 +186,9 @@ class TaskController extends Controller
         ]);
 
         // If task was created for an unassigned job post, mark the job post as assigned to this member
-        if (!empty($validated['jobPostId'])) {
-            JobPost::where('id', $validated['jobPostId'])->update([
-                'assigned_to' => $validated['assignedTo'],
+        if ($jobPost) {
+            $jobPost->update([
+                'assigned_to' => $assignee->id,
             ]);
         }
 

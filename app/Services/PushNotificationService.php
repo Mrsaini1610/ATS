@@ -99,12 +99,29 @@ class PushNotificationService
             ];
         }
 
-        // 3. Dispatch FCM Push Notifications to all user device tokens
+        // 3. Dispatch FCM Push Notifications only if firebase.messaging is bound
+        if (!app()->bound('firebase.messaging')) {
+            return [
+                'success'      => true,
+                'in_app'       => (bool) $inApp,
+                'fcm_sent'     => 0,
+                'fcm_failed'   => 0,
+                'tokens_count' => $fcmTokens->count(),
+            ];
+        }
+
         $messaging = null;
         try {
             $messaging = app('firebase.messaging');
         } catch (Throwable $e) {
             Log::warning('Firebase messaging initialization failed: ' . $e->getMessage());
+            return [
+                'success'      => true,
+                'in_app'       => (bool) $inApp,
+                'fcm_sent'     => 0,
+                'fcm_failed'   => 0,
+                'tokens_count' => $fcmTokens->count(),
+            ];
         }
 
         foreach ($fcmTokens as $tokenRecord) {
@@ -145,11 +162,12 @@ class PushNotificationService
                 $androidConfig = AndroidConfig::fromArray([
                     'priority' => 'high',
                     'notification' => [
-                        'channel_id'              => 'ats_high_importance_channel',
+                        'channel_id'              => 'ats_high_importance_v2',
                         'sound'                   => 'default',
                         'default_sound'           => true,
                         'default_vibrate_timings' => true,
                         'notification_priority'   => 'PRIORITY_MAX',
+                        'visibility'              => 'PUBLIC',
                         'click_action'            => 'FLUTTER_NOTIFICATION_CLICK',
                     ],
                 ]);
@@ -290,13 +308,14 @@ class PushNotificationService
             "Application Submitted Successfully 🎉",
             "Your application for '{$jobTitle}' at {$companyName} has been received.",
             [
-                'application_id' => $application->id,
-                'job_id'         => $application->job_id,
-                'status'         => $application->status,
-                'ref'            => "app_{$application->id}_applied",
+                'application_id'   => $application->id,
+                'application_uuid' => $application->uuid,
+                'job_id'           => $application->job_id,
+                'status'           => $application->status,
+                'ref'              => "app_{$application->id}_applied",
             ],
             'application',
-            '/my-applications'
+            '/my-applications?application=' . urlencode($application->uuid)
         );
     }
 
@@ -319,10 +338,19 @@ class PushNotificationService
         switch ($newStatus) {
             case 'shortlisted':
             case 'calling_approved':
-            case 'offer_letter_generated':
                 $type  = 'shortlisted';
                 $title = "You've been Shortlisted! 🎉";
                 $body  = "{$companyName} has shortlisted you for the {$jobTitle} role. Check your applications for next steps.";
+                break;
+            case 'interview_passed':
+                $type  = 'shortlisted';
+                $title = "Interview Passed! 🎉";
+                $body  = "Congratulations! You passed the interview for {$jobTitle} at {$companyName}.";
+                break;
+            case 'offer_letter_generated':
+                $type  = 'offer_letter';
+                $title = "Offer Letter Ready 🏆";
+                $body  = "Your official Offer Letter for {$jobTitle} at {$companyName} is now available!";
                 break;
             case 'interview_scheduled':
             case 'interview':
@@ -337,7 +365,7 @@ class PushNotificationService
                 $body  = "{$companyName} viewed your application for {$jobTitle}.";
                 break;
             case 'hired':
-                $type  = 'shortlisted';
+                $type  = 'offer_letter';
                 $title = "Congratulations! Hired 🏆";
                 $body  = "Congratulations! You have been hired by {$companyName} for {$jobTitle}.";
                 break;
@@ -355,13 +383,14 @@ class PushNotificationService
             $title,
             $body,
             [
-                'application_id' => $application->id,
-                'job_id'         => $application->job_id,
-                'status'         => $newStatus,
-                'ref'            => "app_{$application->id}_{$newStatus}",
+                'application_id'   => $application->id,
+                'application_uuid' => $application->uuid,
+                'job_id'           => $application->job_id,
+                'status'           => $newStatus,
+                'ref'              => "app_{$application->id}_{$newStatus}",
             ],
             $type,
-            '/my-applications'
+            '/my-applications?application=' . urlencode($application->uuid)
         );
     }
 

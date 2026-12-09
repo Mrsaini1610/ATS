@@ -113,7 +113,7 @@ return [
 
     'from' => [
         'address' => env('MAIL_FROM_ADDRESS', 'info@atstechnologyhiring.com'),
-        'name' => env('MAIL_FROM_NAME', 'Ats Technology Hiring'),
+        'name' => env('MAIL_FROM_NAME', 'ATS TECHNOLOGY PVT LTD'),
     ],
 
     /*

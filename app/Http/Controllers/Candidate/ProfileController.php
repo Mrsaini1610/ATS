@@ -68,16 +68,22 @@ class ProfileController extends Controller
             return redirect()->route('login');
         }
 
+        $wasIncomplete = !$candidate->isProfileComplete();
+
         $data = $request->only([
             'full_name',
             'name',
             'email',
             'phone',
+            'gender',
             'dob',
             'city',
             'area',
+            'state',
+            'pincode',
             'address',
             'job_title',
+            'education',
             'bio',
             'is_open_to_work',
             'total_experience_years',
@@ -99,12 +105,15 @@ class ProfileController extends Controller
         if (isset($data['name']) && empty($data['full_name'])) {
             $data['full_name'] = $data['name'];
         }
+        unset($data['name']);
         if (isset($data['experience']) && empty($data['total_experience_years'])) {
             $data['total_experience_years'] = $data['experience'];
         }
+        unset($data['experience']);
         if (isset($data['salary']) && empty($data['expected_ctc'])) {
             $data['expected_ctc'] = $data['salary'];
         }
+        unset($data['salary']);
         if (isset($data['notice']) && empty($data['notice_period_days'])) {
             $val = $data['notice'];
             if (is_numeric($val)) {
@@ -124,17 +133,82 @@ class ProfileController extends Controller
                 $data['notice_period_days'] = !empty($matches) ? (int)$matches[0] : 30;
             }
         }
+        unset($data['notice']);
 
-        $updateFields = array_filter($data, fn($v) => !is_null($v));
+        if (isset($data['email']) && trim((string) $data['email']) !== '') {
+            $request->validate([
+                'email' => ['email', 'max:150', 'unique:users,email,' . $candidate->id],
+            ], [
+                'email.email'  => 'Please enter a valid email address.',
+                'email.unique' => 'This email address is already registered with another account.',
+            ]);
+        }
+
+        if (isset($data['phone']) && trim((string) $data['phone']) !== '') {
+            $normalizedPhone = preg_replace('/\D/', '', (string) $data['phone']);
+            if (strlen($normalizedPhone) === 12 && str_starts_with($normalizedPhone, '91')) {
+                $normalizedPhone = substr($normalizedPhone, 2);
+            }
+            $data['phone'] = $normalizedPhone;
+
+            $existingPhoneDigits = preg_replace('/\D/', '', (string) $candidate->phone);
+            if (strlen($existingPhoneDigits) === 12 && str_starts_with($existingPhoneDigits, '91')) {
+                $existingPhoneDigits = substr($existingPhoneDigits, 2);
+            }
+            if ($normalizedPhone !== $existingPhoneDigits) {
+                \Illuminate\Support\Facades\Validator::make(['phone' => $normalizedPhone], [
+                    'phone' => ['regex:/^[6-9]\d{9}$/', 'unique:users,phone,' . $candidate->id],
+                ], [
+                    'phone.regex'  => 'Please enter a valid 10-digit Indian mobile number.',
+                    'phone.unique' => 'This phone number is already registered with another account.',
+                ])->validate();
+            }
+        }
+
+        if (!empty($data['dob'])) {
+            $request->validate([
+                'dob' => ['date', 'before:-18 years'],
+            ], [
+                'dob.before' => 'You must be at least 18 years old.',
+            ]);
+        }
+
+        if (!empty($data['gender'])) {
+            $data['gender'] = strtolower(trim((string) $data['gender']));
+        }
+
+        $rawRef = trim((string) ($request->input('referral_code') ?? $request->input('referralCode') ?? ''));
+        $referredAdmin = null;
+        if ($rawRef !== '') {
+            $referredAdmin = \App\Models\Admin::findByReferralCode($rawRef);
+            if (!$referredAdmin) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'referral_code' => ['Invalid referral code. Please enter a valid Admin/Team referral code or leave it blank.'],
+                ]);
+            }
+        }
+
+        $updateFields = array_filter($data, fn($v) => !is_null($v) && $v !== '');
+        if ($referredAdmin && empty($candidate->referred_by_admin_id)) {
+            $updateFields['referral_code_used']   = $referredAdmin->referral_code;
+            $updateFields['referred_by_admin_id'] = $referredAdmin->id;
+            $updateFields['referred_at']          = now();
+            if (empty($candidate->created_by)) {
+                $updateFields['created_by'] = $referredAdmin->id;
+            }
+        }
 
         $candidate->update($updateFields);
+        $isNowComplete = $candidate->fresh()->isProfileComplete();
+        $candidate->updateQuietly(['is_profile_complete' => $isNowComplete]);
 
         AuditLogService::log(
             action: 'candidate_profile_updated',
             description: "Candidate {$candidate->full_name} ({$candidate->phone}) updated profile details.",
             details: [
-                'fields_updated' => array_keys($updateFields),
-                'platform'       => 'web',
+                'fields_updated'      => array_keys($updateFields),
+                'is_profile_complete' => $isNowComplete,
+                'platform'            => 'web',
             ],
             module: 'users',
             entity: $candidate,
@@ -142,6 +216,11 @@ class ProfileController extends Controller
             actor: $candidate,
             request: $request
         );
+
+        if ($wasIncomplete && $isNowComplete) {
+            return redirect()->route('job.search')
+                ->with('success', 'Profile completed! Now you can browse & apply for jobs.');
+        }
 
         return back()->with('success', 'Profile updated successfully.');
     }

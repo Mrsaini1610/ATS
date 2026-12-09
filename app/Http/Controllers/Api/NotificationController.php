@@ -89,7 +89,11 @@ class NotificationController extends Controller
                 $q->where('user_uuid', $user->uuid)->orWhere('user_id', $user->id);
             })
             ->where(function ($q) use ($targetId) {
-                $q->where('uuid', $targetId)->orWhere('id', $targetId);
+                if (ctype_digit((string) $targetId)) {
+                    $q->where('uuid', $targetId)->orWhere('id', (int) $targetId);
+                } else {
+                    $q->where('uuid', $targetId);
+                }
             })
             ->first();
 
@@ -154,7 +158,11 @@ class NotificationController extends Controller
                 $q->where('user_uuid', $user->uuid)->orWhere('user_id', $user->id);
             })
             ->where(function ($q) use ($targetId) {
-                $q->where('uuid', $targetId)->orWhere('id', $targetId);
+                if (ctype_digit((string) $targetId)) {
+                    $q->where('uuid', $targetId)->orWhere('id', (int) $targetId);
+                } else {
+                    $q->where('uuid', $targetId);
+                }
             })
             ->first();
 
@@ -335,7 +343,7 @@ class NotificationController extends Controller
                 UserNotification::create([
                     'user_id'    => $user->id,
                     'type'       => 'system',
-                    'title'      => 'Welcome to ATS.com! 🚀',
+                    'title'      => 'Welcome to ATS TECHNOLOGY PVT LTD! 🚀',
                     'body'       => 'Discover verified employers across India with 100% direct hiring and zero consultancy fees. Start exploring matching jobs today.',
                     'action_url' => '/job-search',
                     'data'       => ['ref' => "welcome_{$user->id}"],

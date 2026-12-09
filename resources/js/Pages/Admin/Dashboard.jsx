@@ -87,7 +87,7 @@ export default function Dashboard({
 
   return (
     <>
-      <Head title={`${role.replace("_", " ").toUpperCase()} Dashboard - ATS`} />
+      <Head title={`${role.replace("_", " ").toUpperCase()} Dashboard - ATS TECHNOLOGY PVT LTD`} />
 
       <div className="p-3.5 sm:p-5 lg:p-6 space-y-5 sm:space-y-6">
         {/* Welcome Header */}
@@ -103,7 +103,7 @@ export default function Dashboard({
             </p>
           </div>
           <div className="text-left sm:text-right">
-            <p className="text-xs font-bold text-gray-500">🇮🇳 ATS Technologies</p>
+            <p className="text-xs font-bold text-gray-500">🇮🇳 ATS Technology</p>
             <p className="text-xs font-semibold text-gray-400 mt-0.5">{currentMonthYear}</p>
           </div>
         </div>

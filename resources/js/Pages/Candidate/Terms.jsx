@@ -35,7 +35,7 @@ export default function Terms() {
         <title>Terms & Conditions | ATS - Direct Hiring Platform</title>
         <meta
           name="description"
-          content="Review the Terms & Conditions of ATS (ATS Technology Hiring). Understand our 100% free candidate policy, verified hiring rules, user responsibilities, and legal agreements."
+          content="Review the Terms & Conditions of ATS (ATS TECHNOLOGY PVT LTD). Understand our 100% free candidate policy, verified hiring rules, user responsibilities, and legal agreements."
         />
         <meta
           name="keywords"
@@ -109,7 +109,7 @@ export default function Terms() {
                   </h2>
                 </div>
                 <p className="mb-3">
-                  These Terms and Conditions (&ldquo;Terms&rdquo;) constitute a legally binding agreement between you (whether as a job-seeking candidate or a representative of an employer) and <strong>ATS Technology Hiring</strong> (&ldquo;ATS&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;, or &ldquo;our&rdquo;), governing your use of our portal at <a href="https://atstechnologyhiring.com" className="text-blue-600 underline font-semibold">atstechnologyhiring.com</a>.
+                  These Terms and Conditions (&ldquo;Terms&rdquo;) constitute a legally binding agreement between you (whether as a job-seeking candidate or a representative of an employer) and <strong>ATS TECHNOLOGY PVT LTD</strong> (&ldquo;ATS&rdquo;, &ldquo;we&rdquo;, &ldquo;us&rdquo;, or &ldquo;our&rdquo;), governing your use of our portal at <a href="https://atstechnologyhiring.com" className="text-blue-600 underline font-semibold">atstechnologyhiring.com</a>.
                 </p>
                 <p>
                   By browsing the platform, registering an account, or submitting a job application, you acknowledge that you have read, understood, and agree to be bound by these Terms and our Privacy Policy. If you do not agree, you must immediately refrain from accessing our services.
@@ -243,7 +243,7 @@ export default function Terms() {
                   ATS is a direct connection platform facilitating interactions between job seekers and employers. While we verify job listings and employer profiles diligently, ATS does not guarantee an interview, employment offer, or specific salary. The final employment contract is solely between the candidate and the hiring employer.
                 </p>
                 <p>
-                  To the maximum extent permitted by Indian law, ATS Technology Hiring shall not be liable for any indirect, incidental, or consequential damages resulting from your use of the platform.
+                  To the maximum extent permitted by Indian law, ATS TECHNOLOGY PVT LTD shall not be liable for any indirect, incidental, or consequential damages resulting from your use of the platform.
                 </p>
               </section>
 
@@ -258,7 +258,7 @@ export default function Terms() {
                   </h2>
                 </div>
                 <p>
-                  All software, code, logos, trademarks, website designs, graphics, and interface elements on ATS are the exclusive intellectual property of ATS Technology Hiring. You may not copy, reproduce, or distribute any platform assets without explicit written authorization.
+                  All software, code, logos, trademarks, website designs, graphics, and interface elements on ATS are the exclusive intellectual property of ATS TECHNOLOGY PVT LTD. You may not copy, reproduce, or distribute any platform assets without explicit written authorization.
                 </p>
               </section>
 
@@ -291,7 +291,7 @@ export default function Terms() {
                   These Terms are governed by and construed in accordance with the laws of the Republic of India. Any disputes arising out of or related to these Terms shall be subject to the exclusive jurisdiction of the competent courts located in Jaipur, Rajasthan, India.
                 </p>
                 <div className="bg-slate-50 rounded-2xl border border-gray-100 p-5 space-y-1 text-xs sm:text-sm">
-                  <p><strong>Legal & Compliance Queries:</strong> ATS Technology Hiring Legal Team</p>
+                  <p><strong>Legal & Compliance Queries:</strong> ATS TECHNOLOGY PVT LTD Legal Team</p>
                   <p><strong>Email:</strong> <a href="mailto:uniquetech.supt@gmail.com" className="text-blue-600 font-semibold underline">uniquetech.supt@gmail.com</a></p>
                   <p><strong>Support Desk:</strong> <Link href="/contact" className="text-blue-600 font-semibold underline">Contact Support</Link></p>
                 </div>

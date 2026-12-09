@@ -40,7 +40,7 @@ class NotificationController extends Controller
                     'created_at'  => $n->created_at ? $n->created_at->toISOString() : null,
                     'read'        => !is_null($n->read_at),
                     'read_at'     => $n->read_at ? $n->read_at->toISOString() : null,
-                    'action_url'  => $n->action_url ?: '/my-applications',
+                    'action_url'  => $n->resolveActionUrl(),
                     'data'        => $n->data,
                 ];
             });
@@ -82,7 +82,11 @@ class NotificationController extends Controller
 
         $notification = UserNotification::where('user_id', $user->id)
             ->where(function ($q) use ($id) {
-                $q->where('uuid', $id)->orWhere('id', $id);
+                if (ctype_digit((string) $id)) {
+                    $q->where('uuid', $id)->orWhere('id', (int) $id);
+                } else {
+                    $q->where('uuid', $id);
+                }
             })
             ->first();
 
@@ -130,7 +134,11 @@ class NotificationController extends Controller
 
         $notification = UserNotification::where('user_id', $user->id)
             ->where(function ($q) use ($id) {
-                $q->where('uuid', $id)->orWhere('id', $id);
+                if (ctype_digit((string) $id)) {
+                    $q->where('uuid', $id)->orWhere('id', (int) $id);
+                } else {
+                    $q->where('uuid', $id);
+                }
             })
             ->first();
 
@@ -282,7 +290,7 @@ class NotificationController extends Controller
             UserNotification::create([
                 'user_id'    => $user->id,
                 'type'       => 'system',
-                'title'      => 'Welcome to ATS.com! 🚀',
+                'title'      => 'Welcome to ATS TECHNOLOGY PVT LTD! 🚀',
                 'body'       => 'Discover verified employers across India with 100% direct hiring and zero consultancy fees. Start exploring matching jobs today.',
                 'action_url' => '/job-search',
                 'data'       => ['ref' => "welcome_{$user->id}"],

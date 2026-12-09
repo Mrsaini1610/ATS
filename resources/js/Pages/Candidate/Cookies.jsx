@@ -49,7 +49,7 @@ export default function Cookies() {
         <title>Cookies Policy | ATS - Direct Hiring Platform</title>
         <meta
           name="description"
-          content="Learn about ATS (ATS Technology Hiring) Cookies Policy. Discover how we use cookies and local storage to secure your sessions, remember your job search preferences, and protect your account."
+          content="Learn about ATS (ATS TECHNOLOGY PVT LTD) Cookies Policy. Discover how we use cookies and local storage to secure your sessions, remember your job search preferences, and protect your account."
         />
         <meta
           name="keywords"
@@ -177,7 +177,7 @@ export default function Cookies() {
               If you have any questions regarding our use of cookies or tracking technologies, please feel free to reach out to our team:
             </p>
             <div className="bg-slate-50 rounded-2xl border border-gray-100 p-5 space-y-1.5 text-xs sm:text-sm">
-              <p><strong>Support & Privacy Team:</strong> ATS Technology Hiring</p>
+              <p><strong>Support & Privacy Team:</strong> ATS TECHNOLOGY PVT LTD</p>
               <p><strong>Email:</strong> <a href="mailto:uniquetech.supt@gmail.com" className="text-blue-600 font-semibold underline">uniquetech.supt@gmail.com</a></p>
               <p><strong>Official Helpdesk:</strong> <Link href="/contact" className="text-blue-600 font-semibold underline">https://atstechnologyhiring.com/contact</Link></p>
             </div>

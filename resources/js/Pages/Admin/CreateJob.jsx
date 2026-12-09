@@ -177,6 +177,13 @@ export default function CreateJob({ companies = [], categories = [], teamMembers
     fillPositionUrgency: "Immediately (1-2 weeks)",
     hiringFrequency: "Every Month",
     companyAddress: "",
+    requiredDocuments: [
+      "Aadhaar Card (Front & Back)",
+      "PAN Card",
+      "Educational Marksheet / Certificate",
+      "Passport Size Photograph",
+    ],
+    offerLetterTerms: "",
     activeFields: {
       skills: false,
       age: false,
@@ -239,7 +246,7 @@ export default function CreateJob({ companies = [], categories = [], teamMembers
         contactPersonName: prev.contactPersonName || formattedName,
         contactPhone: prev.contactPhone || cleanPhone,
         contactEmail: prev.contactEmail || currentUser.email || "",
-        assignedToId: isTeam ? currentUser.id : prev.assignedToId,
+        assignedToId: isTeam ? currentUser.uuid : prev.assignedToId,
       }));
     }
   }, [currentUser]);
@@ -249,7 +256,7 @@ export default function CreateJob({ companies = [], categories = [], teamMembers
     setTimeout(() => setToast(null), 2500);
   };
 
-  const selectedCategoryObj = categories.find(c => String(c.id) === String(data.categoryId));
+  const selectedCategoryObj = categories.find(c => String(c.uuid || c.id) === String(data.categoryId));
   const subcategoriesList = selectedCategoryObj ? selectedCategoryObj.subcategories : [];
 
   const handleCompanyChange = (uuid) => {
@@ -275,7 +282,7 @@ export default function CreateJob({ companies = [], categories = [], teamMembers
       contactPersonName: formattedName,
       contactPhone: staff.phone ? staff.phone.replace("+91", "").trim() : prev.contactPhone,
       contactEmail: staff.email || prev.contactEmail,
-      assignedToId: staff.id
+      assignedToId: staff.uuid || staff.id
     }));
     setOpenDropdowns(prev => ({ ...prev, contactPerson: false }));
   };
@@ -330,7 +337,7 @@ export default function CreateJob({ companies = [], categories = [], teamMembers
 
   return (
     <>
-      <Head title="Post a New Job - ATS Admin" />
+      <Head title="Post a New Job - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="w-full px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-32 space-y-4 font-sans text-gray-800 bg-gray-50/50 min-h-screen">
         {toast && (
@@ -1028,6 +1035,65 @@ export default function CreateJob({ companies = [], categories = [], teamMembers
               />
               {getFieldError("companyAddress") && <p className="text-xs text-red-500 mt-1">{getFieldError("companyAddress")}</p>}
               <p className="text-[11px] text-gray-400 mt-1">(Address ONLY shown to registered candidates) Please fill complete address, mention Landmark near your office</p>
+            </div>
+
+            {/* Job-Dependent Onboarding Documents & Offer Letter Terms */}
+            <div className="pt-4 border-t border-gray-100 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-600 mb-2 uppercase tracking-wider">
+                  Required Verification Documents (For Offer Letter Onboarding)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    "Aadhaar Card (Front & Back)",
+                    "PAN Card",
+                    "Educational Marksheet / Certificate",
+                    "Passport Size Photograph",
+                    "Experience / Relieving Letter",
+                    "Bank Passbook / Cancelled Cheque",
+                    "Driving License",
+                    "Police Verification Certificate",
+                  ].map((docLabel) => {
+                    const checked = (data.requiredDocuments || []).includes(docLabel);
+                    return (
+                      <button
+                        type="button"
+                        key={docLabel}
+                        onClick={() => {
+                          const current = data.requiredDocuments || [];
+                          setData(
+                            "requiredDocuments",
+                            checked
+                              ? current.filter((d) => d !== docLabel)
+                              : [...current, docLabel]
+                          );
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                          checked
+                            ? "bg-indigo-600 text-white border-indigo-600"
+                            : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                        }`}
+                      >
+                        {checked ? "✓ " : "+ "}
+                        {docLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-600 mb-2 uppercase tracking-wider">
+                  Job-Specific Offer Letter Terms (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={data.offerLetterTerms}
+                  onChange={(e) => setData("offerLetterTerms", e.target.value)}
+                  placeholder="e.g. 3 months probation period, mandatory field allowance policy, notice period 30 days..."
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm outline-none resize-none focus:ring-2 focus:ring-indigo-500 bg-gray-50/50"
+                />
+              </div>
             </div>
           </div>
         </div>

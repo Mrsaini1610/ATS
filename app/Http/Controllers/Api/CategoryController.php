@@ -38,7 +38,12 @@ public function getCategories(Request $request)
             });
         }
 
-        $categories = $query->latest()->get();
+        $categories = $query
+            ->orderByRaw('CASE WHEN COALESCE(sort_order, 0) > 0 THEN 0 ELSE 1 END')
+            ->orderBy('sort_order', 'asc')
+            ->orderByDesc('job_posts_count')
+            ->latest()
+            ->get();
 
         // Map data to match keys expected by the frontend (e.g., mapping jobPosts_count to jobs)
         $formattedCategories = $categories->map(function ($cat) {

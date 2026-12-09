@@ -625,7 +625,7 @@ export default function SavedJobs({
   if (!isLoggedIn) {
     return (
       <HomepageLayout>
-        <Head title="Saved Jobs - ATS.com" />
+        <Head title="Saved Jobs - ATS TECHNOLOGY PVT LTD" />
         <div className="max-w-lg mx-auto px-4 py-20 text-center">
           <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-5 shadow-sm">
             <Shield className="w-8 h-8" />
@@ -657,7 +657,7 @@ export default function SavedJobs({
 
   return (
     <HomepageLayout hideFooter={Boolean(selectedJob)}>
-      <Head title="Saved Jobs - ATS" />
+      <Head title="Saved Jobs - ATS TECHNOLOGY PVT LTD" />
 
       {/* Toast Notification */}
       {toastMessage && (

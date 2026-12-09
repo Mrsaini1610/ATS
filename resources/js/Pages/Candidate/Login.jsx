@@ -2,11 +2,6 @@ import React, { useState, useRef, useEffect } from "react";
 import { Link, usePage, Head } from "@inertiajs/react";
 import HomepageLayout from "@/Layouts/HomepageLayout";
 import axios from "axios";
-import { auth } from "@/firebase";
-import {
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
-} from "firebase/auth";
 import {
   Briefcase,
   Phone,
@@ -152,15 +147,17 @@ export default function Login({ initialStep = "phone", candidate = null }) {
   const { url } = usePage();
   const params = new URLSearchParams(url.split("?")[1] || "");
   const jobId = params.get("job") || params.get("job_uuid") || params.get("job_id");
+  const initialRef = params.get("ref") || "";
 
   const [step, setStep] = useState(initialStep); // "phone" | "otp" | "profile"
   const [phone, setPhone] = useState(candidate?.phone || "");
-  const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+  const [referralCode, setReferralCode] = useState(initialRef.toUpperCase());
+  const [otp, setOtp] = useState(["", "", "", ""]);
   const [loading, setLoading] = useState(false);
   const [detectingLocation, setDetectingLocation] = useState(false);
   const [error, setError] = useState("");
   const [resendTimer, setResendTimer] = useState(0);
-  const [confirmationResult, setConfirmationResult] = useState(null);
+  const [sessionId, setSessionId] = useState("");
   const [coords, setCoords] = useState({ latitude: null, longitude: null });
   const otpRefs = useRef([]);
 
@@ -227,43 +224,22 @@ export default function Login({ initialStep = "phone", candidate = null }) {
         return;
       }
 
-      // Initialize Invisible Firebase Recaptcha
-      if (!window.recaptchaVerifier) {
-        window.recaptchaVerifier = new RecaptchaVerifier(
-          auth,
-          "recaptcha-container",
-          {
-            size: "invisible",
-          }
-        );
-        await window.recaptchaVerifier.render();
-      }
+      const resp = await axios.post("/send-otp", { phone: mobile });
 
-      const appVerifier = window.recaptchaVerifier;
+      if (resp.data.success) {
+        setSessionId(resp.data.session_id);
+        setStep("otp");
+        setResendTimer(60);
 
-      // Dispatch Firebase SMS OTP directly to phone
-      const result = await signInWithPhoneNumber(
-        auth,
-        "+91" + mobile,
-        appVerifier
-      );
-
-      setConfirmationResult(result);
-      setStep("otp");
-      setResendTimer(60);
-
-      setTimeout(() => {
-        otpRefs.current[0]?.focus();
-      }, 150);
-    } catch (err) {
-      console.error(err);
-      if (err.code === "auth/invalid-phone-number") {
-        setError("Invalid phone number format.");
-      } else if (err.code === "auth/too-many-requests") {
-        setError("Too many attempts. Please wait a moment and try again.");
+        setTimeout(() => {
+          otpRefs.current[0]?.focus();
+        }, 150);
       } else {
-        setError(err.message || "Failed to send verification code. Please try again.");
+        setError(resp.data.message || "Failed to send verification code. Please try again.");
       }
+    } catch (err) {
+      console.error("Send OTP issue:", err);
+      setError(err.response?.data?.message || "Failed to send verification code. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -277,7 +253,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
     next[i] = val;
     setOtp(next);
 
-    if (val && i < 5) {
+    if (val && i < 3) {
       otpRefs.current[i + 1]?.focus();
     }
 
@@ -296,11 +272,11 @@ export default function Login({ initialStep = "phone", candidate = null }) {
     const pasted = e.clipboardData
       .getData("text")
       .replace(/\D/g, "")
-      .slice(0, 6);
+      .slice(0, 4);
 
-    if (pasted.length === 6) {
+    if (pasted.length === 4) {
       setOtp(pasted.split(""));
-      otpRefs.current[5]?.focus();
+      otpRefs.current[3]?.focus();
     }
 
     e.preventDefault();
@@ -317,28 +293,47 @@ export default function Login({ initialStep = "phone", candidate = null }) {
       setError("");
 
       const code = otp.join("");
-      if (code.length < 6) {
-        setError("Please enter all 6 digits of the code.");
+      if (code.length < 4) {
+        setError("Please enter all 4 digits of the code.");
         setLoading(false);
         return;
       }
 
-      // 1. Confirm code with Firebase
-      const result = await confirmationResult.confirm(code);
+      // Gather best available coordinates + city/area fallback
+      let latToSend = coords.latitude;
+      let lngToSend = coords.longitude;
+      let fallbackCity = null;
+      let fallbackArea = null;
+      try {
+        latToSend = latToSend || localStorage.getItem("ats_user_lat") || null;
+        lngToSend = lngToSend || localStorage.getItem("ats_user_lng") || null;
+        const parsedLoc = JSON.parse(localStorage.getItem("user_selected_location") || "{}");
+        fallbackCity = parsedLoc.city || localStorage.getItem("ats_candidate_city") || null;
+        fallbackArea = parsedLoc.area || null;
+      } catch {}
 
-      if (result.user) {
-        // 2. Call backend controller to check/create user and save web location
-        const login = await axios.post(route("phone.login"), {
-          phone: phone.replace(/\D/g, ""),
-          job_id: jobId || null,
-          latitude: coords.latitude || null,
-          longitude: coords.longitude || null,
-        });
+      // Call backend controller to verify OTP via MSG91, login user and save location
+      const login = await axios.post(route("phone.login"), {
+        phone: phone.replace(/\D/g, ""),
+        session_id: sessionId,
+        otp: code,
+        job_id: jobId || null,
+        latitude: latToSend ? parseFloat(latToSend) : null,
+        longitude: lngToSend ? parseFloat(lngToSend) : null,
+        city: fallbackCity || null,
+        area: fallbackArea || null,
+      });
 
-        // 3. Profile Completion Check
+      if (login.data.success) {
+        if (login.data.csrf_token && typeof document !== "undefined") {
+          const meta = document.querySelector('meta[name="csrf-token"]');
+          if (meta) meta.setAttribute("content", login.data.csrf_token);
+          axios.defaults.headers.common["X-CSRF-TOKEN"] = login.data.csrf_token;
+        }
+        // Profile Completion Check
         if (login.data.profile_complete) {
           // Profile is complete! Redirect immediately
-          window.location.href = login.data.redirect || "/";
+          window.location.assign(login.data.redirect || "/");
         } else {
           // Profile incomplete! Prompt profile completion onboarding
           if (login.data.user) {
@@ -359,18 +354,12 @@ export default function Login({ initialStep = "phone", candidate = null }) {
           }
           setStep("profile");
         }
+      } else {
+        setError(login.data.message || "Verification failed. Please try again.");
       }
     } catch (err) {
-      console.error(err);
-      if (err.code === "auth/invalid-verification-code") {
-        setError("Invalid OTP code. Please check and try again.");
-      } else if (err.code === "auth/code-expired") {
-        setError("OTP has expired. Please click Resend OTP.");
-      } else if (err.response?.data?.message) {
-        setError(err.response.data.message);
-      } else {
-        setError(err.message || "Verification failed. Please try again.");
-      }
+      console.error("Verification error:", err);
+      setError(err.response?.data?.message || err.message || "Verification failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -426,6 +415,9 @@ export default function Login({ initialStep = "phone", candidate = null }) {
       setLoading(true);
       setError("");
 
+      const latToSend = coords.latitude || localStorage.getItem("ats_user_lat") || null;
+      const lngToSend = coords.longitude || localStorage.getItem("ats_user_lng") || null;
+
       const response = await axios.post(route("candidate.complete-profile"), {
         full_name: profile.fullName.trim(),
         email: profile.email.trim(),
@@ -436,20 +428,37 @@ export default function Login({ initialStep = "phone", candidate = null }) {
         job_title: profile.jobTitle.trim(),
         experience: profile.experience,
         education: profile.education,
-        latitude: coords.latitude || null,
-        longitude: coords.longitude || null,
+        referral_code: referralCode.trim() ? referralCode.trim().toUpperCase() : null,
+        latitude: latToSend ? parseFloat(latToSend) : null,
+        longitude: lngToSend ? parseFloat(lngToSend) : null,
         job_id: jobId || null,
       });
 
       if (response.data.success) {
-        window.location.href = response.data.redirect || "/";
+        try {
+          const locObj = {
+            city: profile.city.trim(),
+            area: profile.area ? profile.area.trim() : "",
+            latitude: latToSend ? parseFloat(latToSend) : null,
+            longitude: lngToSend ? parseFloat(lngToSend) : null,
+          };
+          localStorage.setItem("user_selected_location", JSON.stringify(locObj));
+          localStorage.setItem("ats_candidate_city", locObj.city);
+          if (locObj.latitude && locObj.longitude) {
+            localStorage.setItem("ats_user_lat", String(locObj.latitude));
+            localStorage.setItem("ats_user_lng", String(locObj.longitude));
+          }
+        } catch {}
+        window.location.assign(response.data.redirect || "/");
       } else {
         setError(response.data.message || "Failed to complete profile.");
       }
     } catch (err) {
       console.error(err);
+      const fieldErrs = err.response?.data?.errors;
+      const firstFieldErr = fieldErrs ? Object.values(fieldErrs)?.[0]?.[0] : null;
       setError(
-        err.response?.data?.message || "Failed to save profile. Please check all fields."
+        firstFieldErr || err.response?.data?.message || "Failed to save profile. Please check all fields."
       );
     } finally {
       setLoading(false);
@@ -616,7 +625,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
 
   return (
     <>
-      <Head title="Candidate Portal - ATS Direct Hiring" />
+      <Head title="Candidate Portal - ATS TECHNOLOGY PVT LTD" />
       <HomepageLayout hideFooter>
         <div className="min-h-[calc(100vh-64px)] bg-slate-50/60 flex">
           <div className="flex flex-1 w-full">
@@ -638,16 +647,16 @@ export default function Login({ initialStep = "phone", candidate = null }) {
               <div className="relative z-10">
                 <Link href="/" className="inline-flex items-center gap-3 mb-8 group">
                   <img
-                    src="/images/logo.png"
-                    alt="ATS.com"
+                    src="/images/logo.png?v=6"
+                    alt="ATS TECHNOLOGY PVT LTD"
                     className="w-11 h-11 rounded-2xl shadow-lg group-hover:scale-105 transition-transform object-contain"
                   />
-                  <div>
-                    <div className="text-white font-extrabold text-xl leading-tight tracking-tight">
-                      ATS<span className="text-blue-300">.com</span>
+                  <div className="flex flex-col leading-none">
+                    <div className="text-white font-black text-xl leading-none tracking-tight">
+                      ATS
                     </div>
-                    <div className="text-blue-200 text-xs font-semibold">
-                      Direct Hiring Platform
+                    <div className="text-blue-200 text-[9.5px] font-extrabold tracking-[0.14em] uppercase mt-1 whitespace-nowrap">
+                      TECHNOLOGY PVT LTD
                     </div>
                   </div>
                 </Link>
@@ -746,7 +755,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                   </h1>
                   <p className="text-gray-500 text-xs sm:text-sm mt-1 leading-relaxed">
                     {step === "phone" && "Enter any mobile number to get instant OTP & jobs"}
-                    {step === "otp" && `Enter the 6-digit OTP sent to +91 ${phone}`}
+                    {step === "otp" && `Enter the 4-digit OTP sent to +91 ${phone}`}
                     {step === "profile" && "1-minute profile setup to match direct recruiter callbacks"}
                   </p>
                 </div>
@@ -786,7 +795,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                         </div>
                       </div>
                       <p className="text-[11px] text-gray-400 mt-1.5">
-                        We will send a 6-digit OTP code to verify your number.
+                        We will send a 4-digit OTP code to verify your number.
                       </p>
                     </div>
 
@@ -826,13 +835,13 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                     <div>
                       <div className="flex justify-between items-center mb-2.5">
                         <label className="text-xs font-bold text-gray-700">
-                          Enter 6-Digit OTP
+                          Enter 4-Digit OTP
                         </label>
                         <button
                           type="button"
                           onClick={() => {
                             setStep("phone");
-                            setOtp(["", "", "", "", "", ""]);
+                            setOtp(["", "", "", ""]);
                             setError("");
                           }}
                           className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
@@ -841,7 +850,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                         </button>
                       </div>
 
-                      <div className="flex gap-1.5 sm:gap-2 justify-between" onPaste={handleOtpPaste}>
+                      <div className="flex gap-2 sm:gap-3 justify-center w-full max-w-[260px] mx-auto" onPaste={handleOtpPaste}>
                         {otp.map((digit, i) => (
                           <input
                             key={i}
@@ -854,7 +863,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                             value={digit}
                             onChange={(e) => handleOtpChange(i, e.target.value)}
                             onKeyDown={(e) => handleOtpKeyDown(i, e)}
-                            className={`w-9 sm:w-11 md:w-12 h-11 sm:h-13 text-center text-base sm:text-xl font-black rounded-xl border-2 transition-all bg-white outline-none ${
+                            className={`w-12 sm:w-14 h-12 sm:h-14 text-center text-xl sm:text-2xl font-black rounded-xl border-2 transition-all bg-white outline-none ${
                               digit
                                 ? "border-blue-600 bg-blue-50/50 text-blue-700 shadow-xs"
                                 : "border-gray-200 text-gray-900 focus:border-blue-500"
@@ -874,7 +883,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                         <button
                           type="button"
                           onClick={() => {
-                            setOtp(["", "", "", "", "", ""]);
+                            setOtp(["", "", "", ""]);
                             setError("");
                             setResendTimer(60);
                             handleSendOtp();
@@ -889,7 +898,7 @@ export default function Login({ initialStep = "phone", candidate = null }) {
 
                     <button
                       type="submit"
-                      disabled={loading || otp.join("").length < 6}
+                      disabled={loading || otp.join("").length < 4}
                       className="w-full flex items-center justify-center gap-2 py-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-md shadow-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       {loading ? (
@@ -1216,10 +1225,25 @@ export default function Login({ initialStep = "phone", candidate = null }) {
                       </div>
                     </div>
 
+                    {/* Referral Code (Optional during Profile Completion) */}
+                    <div>
+                      <label className="block text-xs font-bold text-gray-700 mb-1">
+                        Referral Code <span className="text-gray-400 font-normal">(Optional — Admin / Team Code)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={referralCode}
+                        onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                        placeholder="e.g. ATS-SU1UTY"
+                        maxLength={32}
+                        className="w-full px-4 py-2.5 bg-white border border-gray-200 rounded-xl text-xs sm:text-sm font-semibold uppercase tracking-wider text-gray-900 placeholder:normal-case placeholder:tracking-normal placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent transition-all"
+                      />
+                    </div>
+
                     {/* Submit Button */}
                     <button
                       type="submit"
-                      disabled={loading || !profile.fullName || !profile.city || !profile.dob}
+                      disabled={loading || !profile.fullName || !profile.email || !profile.city || !profile.dob}
                       className="w-full mt-4 flex items-center justify-center gap-2 py-3.5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xs sm:text-sm transition-all shadow-md shadow-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       {loading ? (
@@ -1248,9 +1272,6 @@ export default function Login({ initialStep = "phone", candidate = null }) {
             </div>
           </div>
         </div>
-
-        {/* Hidden Firebase Recaptcha Container */}
-        <div id="recaptcha-container"></div>
       </HomepageLayout>
     </>
   );

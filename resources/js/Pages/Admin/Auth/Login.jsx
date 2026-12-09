@@ -29,7 +29,7 @@ export default function AdminLogin() {
 
   return (
     <>
-      <Head title="Sign In - ATS Admin" />
+      <Head title="Sign In - ATS TECHNOLOGY PVT LTD Admin" />
       <SingleSessionModal />
 
       <div className="min-h-screen bg-gray-950 flex">
@@ -53,8 +53,10 @@ export default function AdminLogin() {
                   <Briefcase className="w-5 h-5 text-white" />
                 </div>
                 <div>
-                  <p className="font-black text-xl leading-none">ATS</p>
-                  <p className="text-blue-200 text-xs mt-0.5 tracking-wide">Recruitment & Staffing</p>
+                  <p className="font-black text-xl leading-none tracking-tight">ATS</p>
+                  <p className="text-blue-200 text-[10px] font-extrabold mt-1 tracking-[0.12em] uppercase">
+                    TECHNOLOGY PVT LTD
+                  </p>
                 </div>
               </div>
 
@@ -194,7 +196,11 @@ export default function AdminLogin() {
                 </button>
               </form>
 
-              <p className="text-center text-xs text-gray-500 mt-6">
+              <p className="text-center text-[11px] text-gray-400 mt-4">
+                Forgot password? Contact your <span className="text-blue-400 font-semibold">Super Admin</span> to reset &amp; email a new temporary password.
+              </p>
+
+              <p className="text-center text-xs text-gray-500 mt-3">
                 Looking for candidate portal?{" "}
                 <Link href="/" className="text-blue-400 hover:underline">
                   Go to ATS Portal

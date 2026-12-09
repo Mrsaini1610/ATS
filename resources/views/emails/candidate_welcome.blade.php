@@ -121,7 +121,7 @@
         <tr>
             <td style="background-color: #F8FAFC; padding: 20px 30px; border-top: 1px solid #E2E8F0; text-align: center; font-size: 12px; color: #94A3B8; line-height: 1.6;">
                 <p style="margin: 0 0 4px; font-weight: 600; color: #64748B;">
-                    ATS Technology Hiring
+                    ATS TECHNOLOGY PVT LTD
                 </p>
                 <p style="margin: 0;">
                     Official Portal: <a href="{{ $websiteUrl ?? 'https://atstechnologyhiring.com' }}" style="color: #4F46E5; text-decoration: none; font-weight: 600;">atstechnologyhiring.com</a>

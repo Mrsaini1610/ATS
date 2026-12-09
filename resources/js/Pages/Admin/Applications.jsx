@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import SidebarLayout from "@/Components/Admin/Layout/Sidebar";
 import ViewScrollIndicator from "@/Components/Common/ViewScrollIndicator";
-import { Head, usePage, router } from "@inertiajs/react";
+import { Head, usePage, router, Link } from "@inertiajs/react";
 import {
   Search,
   CheckCircle2,
@@ -27,6 +27,9 @@ import {
   Tag,
   Sparkles,
   Video,
+  Lock,
+  Link2,
+  FileCheck2,
 } from "lucide-react";
 
 const STATUS_CFG = {
@@ -37,6 +40,7 @@ const STATUS_CFG = {
   calling_in_progress: { label: "Calling In Progress", color: "bg-purple-50 text-purple-700" },
   admin_review: { label: "Admin Review", color: "bg-purple-50 text-purple-700" },
   interview_scheduled: { label: "Interview Scheduled", color: "bg-purple-50 text-purple-700" },
+  interview_passed: { label: "Interview Passed ✓", color: "bg-teal-50 text-teal-700" },
   offer_letter_generated: { label: "Offer Letter Generated", color: "bg-green-50 text-green-700" },
   hired: { label: "Hired ✓", color: "bg-green-50 text-green-700" },
   rejected: { label: "Rejected", color: "bg-red-50 text-red-600" },
@@ -46,6 +50,69 @@ const STATUS_CFG = {
 };
 
 const ALL_STATUSES = Object.keys(STATUS_CFG);
+
+function getApplicationStatusRule(app, target) {
+  const current = app?.status || "applied";
+  if (current === target) {
+    return { allowed: false, isCurrent: true, reason: "Current status" };
+  }
+
+  const terminal = ["hired", "rejected", "cancelled", "not_selected"];
+  if (terminal.includes(current)) {
+    return {
+      allowed: false,
+      reason: `Locked — already marked ${STATUS_CFG[current]?.label || current}.`,
+    };
+  }
+
+  if (target === "offer_letter_generated" && !app?.canGenerateOffer) {
+    return {
+      allowed: false,
+      reason: "Requires Interview Passed & Documents Approved first.",
+    };
+  }
+
+  if (target === "hired" && current !== "offer_letter_generated" && !app?.offerLetterPdfUrl) {
+    return {
+      allowed: false,
+      reason: "Generate Offer Letter first before marking Hired.",
+    };
+  }
+
+  if (target === "interview_passed" && !app?.hasInterview && current !== "interview_scheduled") {
+    return {
+      allowed: false,
+      reason: "Schedule an interview first before marking Interview Passed.",
+    };
+  }
+
+  if (current === "offer_letter_generated") {
+    const allowed = ["hired", "cancelled", "not_selected", "rejected"];
+    return allowed.includes(target)
+      ? { allowed: true }
+      : { allowed: false, reason: "Offer already generated — proceed to Hired or Cancel/Not Selected." };
+  }
+
+  if (current === "interview_passed" || app?.hasPassedInterview) {
+    const allowed = ["offer_letter_generated", "rejected", "cancelled", "not_selected"];
+    return allowed.includes(target)
+      ? { allowed: true }
+      : { allowed: false, reason: "Interview Passed — cannot revert backward. Next: Approve Docs & Issue Offer." };
+  }
+
+  if (current === "interview_scheduled") {
+    const allowed = ["interview_passed", "waiting_list", "rejected", "cancelled", "not_selected"];
+    return allowed.includes(target)
+      ? { allowed: true }
+      : { allowed: false, reason: "Interview already scheduled — cannot revert to pre-interview steps." };
+  }
+
+  if (current !== "applied" && target === "applied") {
+    return { allowed: false, reason: "Cannot revert back to Applied." };
+  }
+
+  return { allowed: true };
+}
 
 const toWANum = (phone) => {
   const digits = (phone || "").replace(/\D/g, "");
@@ -57,19 +124,36 @@ const waUrl = (phone, msg) =>
 const mailUrl = (email, subject, body) =>
   `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
-/* ── Offer Letter Modal ── */
+/* ── Offer Letter Modal (Job-Dependent) ── */
 function OfferLetterModal({ app, onClose }) {
-  const [designation, setDesignation] = useState(app.jobTitle || "");
-  const [salary, setSalary] = useState(app.offerSalaryPackage || "");
-  const [joiningDate, setJoiningDate] = useState(app.offerJoiningDate ? app.offerJoiningDate.slice(0, 10) : "");
-  const [workLocation, setWorkLocation] = useState(app.jobLocation || app.userCity || "Head Office / On-site");
-  const [selectedFacilities, setSelectedFacilities] = useState([
-    "Health Insurance (Mediclaim)",
-    "Provident Fund (PF) & ESI",
-    "Paid Leaves (CL/SL/PL)",
-  ]);
+  const defaults = app.offerDefaults || {};
+  const [designation, setDesignation] = useState(
+    app.offerDesignation || defaults.designation || app.jobTitle || ""
+  );
+  const [salary, setSalary] = useState(
+    app.offerSalaryPackage || defaults.salary || ""
+  );
+  const [joiningDate, setJoiningDate] = useState(
+    defaults.joiningDate || ""
+  );
+  const [workLocation, setWorkLocation] = useState(
+    app.offerWorkLocation || defaults.workLocation || app.jobLocation || app.userCity || "Head Office / On-site"
+  );
+  const [selectedFacilities, setSelectedFacilities] = useState(
+    Array.isArray(app.offerFacilities) && app.offerFacilities.length > 0
+      ? app.offerFacilities
+      : Array.isArray(defaults.facilities) && defaults.facilities.length > 0
+      ? defaults.facilities
+      : [
+          "Health Insurance (Mediclaim)",
+          "Provident Fund (PF) & ESI",
+          "Paid Leaves (CL/SL/PL)",
+        ]
+  );
   const [customFacility, setCustomFacility] = useState("");
-  const [terms, setTerms] = useState("Offer valid for 48 hours. Subject to document verification. Standard 3 months probation period.");
+  const [terms, setTerms] = useState(
+    app.offerTerms || defaults.terms || "Offer valid for 48 hours. Subject to verified documents. Standard 3 months probation period."
+  );
   const [sent, setSent] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [validationError, setValidationError] = useState("");
@@ -141,10 +225,12 @@ ${app.company} Hiring Team / ATS Recruitment`;
     router.post(
       route("admin.applications.save-offer", app.uuid),
       {
-        salary: salary.toString().includes("LPA") || salary.toString().includes("₹") ? salary : `₹${salary} LPA`,
+        salary: salary.toString().trim(),
         joining_date: joiningDate,
         designation,
         work_location: workLocation,
+        working_days: defaults.workingDays || "",
+        shift_timing: defaults.shiftTiming || "",
         facilities: selectedFacilities,
         terms,
       },
@@ -621,7 +707,7 @@ function ScheduleInterviewModal({ app, teamMembers = [], currentUser, onClose, o
       interviewer,
       round,
       meetingLink: mode === "in_person" ? (meetingLink || companyAddress || "Company Premises") : meetingLink,
-      applicationId: app.uuid || app.id,
+      applicationId: app.uuid,
     };
 
     router.post(route("admin.interviews.store"), payload, {
@@ -971,12 +1057,49 @@ export default function Applications({
   filters = {},
 }) {
   const { auth, flash } = usePage().props;
+  const { url } = usePage();
   const currentUser = auth?.admin;
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedApp, setSelectedApp] = useState(null);
   const appDetailContentRef = useRef(null);
+  const lastDeepLinkRef = useRef("");
+
+  // Auto-open the exact applicant from notification deep link (?application=uuid)
+  useEffect(() => {
+    if (typeof window === "undefined" || applications.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("application");
+    const linkKey = `${url}::${window.location.search}`;
+    if (targetId && lastDeepLinkRef.current !== linkKey) {
+      const matched = applications.find(
+        (a) => a.uuid === targetId || String(a.id) === String(targetId)
+      );
+      if (matched) {
+        lastDeepLinkRef.current = linkKey;
+        setStatusFilter("all");
+        setSelectedApp(matched);
+      }
+    }
+  }, [url, applications]);
+
+  // Real-time reload immediately on incoming Admin notifications
+  useEffect(() => {
+    const onLiveSync = (e) => {
+      const detail = e?.detail;
+      if (!detail || detail.scope !== "admin") return;
+      if (Array.isArray(detail.notifications) && detail.notifications.length > 0) {
+        router.reload({
+          only: ["applications"],
+          preserveScroll: true,
+          preserveState: true,
+        });
+      }
+    };
+    window.addEventListener("ats:live-sync", onLiveSync);
+    return () => window.removeEventListener("ats:live-sync", onLiveSync);
+  }, []);
 
   // Auto-scroll detail panel smoothly into view when application is selected so view is 100% visible
   useEffect(() => {
@@ -991,7 +1114,7 @@ export default function Applications({
         }
       });
     }
-  }, [selectedApp?.uuid || selectedApp?.id]);
+  }, [selectedApp?.uuid]);
   const [remark, setRemark] = useState("");
   const [assigningApp, setAssigningApp] = useState(null);
   const [offerApp, setOfferApp] = useState(null);
@@ -1118,7 +1241,7 @@ export default function Applications({
 
   return (
     <>
-      <Head title="Candidate Applications - ATS Admin" />
+      <Head title="Candidate Applications - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-25">
         {flash?.success && (
@@ -2016,15 +2139,86 @@ export default function Applications({
                         <Calendar className="w-3.5 h-3.5" /> Send Interview WA Reminder
                       </a>
                     )}
-                    {(selectedApp.status === "hired" || selectedApp.status === "offer_letter_generated") && (
-                      <button
-                        type="button"
-                        onClick={() => setOfferApp(selectedApp)}
-                        className="flex items-center justify-center gap-1.5 py-2.5 bg-amber-50 text-amber-700 rounded-xl text-xs font-semibold hover:bg-amber-100 border border-amber-200 transition cursor-pointer col-span-2"
-                      >
-                        <FileText className="w-3.5 h-3.5" /> Generate / Send Offer Letter
-                      </button>
-                    )}
+                    {/* Document Verification & Offer Letter Gate */}
+                    <div className="col-span-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                          <FileCheck2 className="w-4 h-4 text-blue-600" />
+                          Document &amp; Offer Gate
+                        </span>
+                        <Link
+                          href="/admin/offer-letters"
+                          className="text-[11px] font-bold text-blue-600 hover:underline"
+                        >
+                          Open Offer Pipeline →
+                        </Link>
+                      </div>
+
+                      {!selectedApp.hasPassedInterview ? (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Step required: Mark interview as <strong>Interview Passed</strong> to generate Document Upload Link.</span>
+                        </p>
+                      ) : (
+                        <div className="space-y-2 text-xs">
+                          {selectedApp.documentUploadUrl && (
+                            <div className="flex items-center justify-between gap-2 bg-white border border-blue-200 rounded-xl px-2.5 py-1.5 text-[11px]">
+                              <span className="truncate font-mono text-blue-900">
+                                {selectedApp.documentUploadUrl}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => navigator.clipboard.writeText(selectedApp.documentUploadUrl)}
+                                className="px-2 py-0.5 bg-blue-50 text-blue-700 font-bold rounded cursor-pointer shrink-0"
+                              >
+                                Copy Link
+                              </button>
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span>
+                              Documents:{" "}
+                              <strong className="uppercase">{selectedApp.documentsStatus}</strong> ({(selectedApp.documents || []).length} uploaded)
+                            </span>
+                            {selectedApp.documents?.length > 0 && selectedApp.documentsStatus !== "approved" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  router.post(
+                                    route("admin.offer-letters.review-documents", selectedApp.uuid),
+                                    { action: "approve_all" },
+                                    { preserveScroll: true }
+                                  )
+                                }
+                                className="px-2.5 py-1 bg-emerald-600 text-white font-bold rounded-lg cursor-pointer"
+                              >
+                                Approve All Docs
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {selectedApp.canGenerateOffer ? (
+                        <button
+                          type="button"
+                          onClick={() => setOfferApp(selectedApp)}
+                          className="w-full flex items-center justify-center gap-1.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          {selectedApp.offerLetterPdfUrl ? "Edit / Resend Offer Letter" : "Create & Send Offer Letter (PDF)"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full flex items-center justify-center gap-1.5 py-2.5 bg-gray-200 text-gray-500 rounded-xl text-xs font-semibold cursor-not-allowed"
+                        >
+                          <Lock className="w-3.5 h-3.5" /> Offer Letter Locked (Approve Docs First)
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -2062,31 +2256,62 @@ export default function Applications({
 
                 {/* Status Update Pipeline */}
                 <div>
-                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">
-                    Update Pipeline Status
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {ALL_STATUSES.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => {
-                          if (s === "interview_scheduled") {
-                            setScheduleInterviewApp(selectedApp);
-                          } else {
-                            updateStatus(selectedApp.uuid, s);
-                          }
-                        }}
-                        className={`text-xs py-2 px-2 rounded-xl font-semibold border transition-all cursor-pointer ${
-                          selectedApp.status === s
-                            ? "ring-2 ring-blue-500 font-bold " + STATUS_CFG[s].color
-                            : "border-gray-200 text-gray-600 hover:bg-gray-50"
-                        }`}
-                      >
-                        {STATUS_CFG[s].label}
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <p className="text-xs font-bold text-gray-500 uppercase tracking-wide">
+                      Update Pipeline Status
+                    </p>
+                    <span className="text-[10px] font-semibold text-gray-400">
+                      Conditional flow enforced
+                    </span>
                   </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ALL_STATUSES.map((s) => {
+                      const rule = getApplicationStatusRule(selectedApp, s);
+                      const isCurrent = selectedApp.status === s;
+                      const isDisabled = !rule.allowed;
+
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          disabled={isDisabled}
+                          title={rule.reason || `Move to ${STATUS_CFG[s].label}`}
+                          onClick={() => {
+                            if (!rule.allowed) return;
+                            if (s === "interview_scheduled") {
+                              setScheduleInterviewApp(selectedApp);
+                            } else {
+                              updateStatus(selectedApp.uuid, s);
+                            }
+                          }}
+                          className={`text-xs py-2 px-2 rounded-xl font-semibold border transition-all flex items-center justify-center gap-1 ${
+                            isCurrent
+                              ? "ring-2 ring-blue-500 font-bold cursor-default " + STATUS_CFG[s].color
+                              : rule.allowed
+                              ? "border-gray-200 text-gray-700 hover:bg-blue-50 hover:border-blue-300 cursor-pointer"
+                              : "border-gray-100 bg-gray-100/70 text-gray-400 opacity-60 cursor-not-allowed"
+                          }`}
+                        >
+                          {!isCurrent && !rule.allowed && <Lock className="w-3 h-3 shrink-0 text-gray-400" />}
+                          <span>{STATUS_CFG[s].label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {["hired", "rejected", "cancelled", "not_selected"].includes(selectedApp.status) ? (
+                    <p className="text-[11px] text-slate-600 bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 mt-2 flex items-center gap-1.5">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      <span>Pipeline locked — status finalized as <strong>{STATUS_CFG[selectedApp.status]?.label}</strong>.</span>
+                    </p>
+                  ) : selectedApp.status === "offer_letter_generated" ? (
+                    <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 mt-2">
+                      Offer Letter generated — previous steps locked. Next valid step: <strong>Hired ✓</strong> (or Cancelled/Not Selected).
+                    </p>
+                  ) : (selectedApp.status === "interview_passed" || selectedApp.hasPassedInterview) ? (
+                    <p className="text-[11px] text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-1.5 mt-2">
+                      Interview Passed — previous steps locked. Next: get Documents Approved, then issue Offer Letter.
+                    </p>
+                  ) : null}
                 </div>
 
                 {/* Remarks & History */}

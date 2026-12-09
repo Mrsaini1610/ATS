@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 class Subcategory extends Model
 {
-    use HasFactory;
+    use HasFactory, ResolvesUuidOrIdRouteBinding;
 
     protected $table = 'subcategories';
 
@@ -38,5 +39,10 @@ class Subcategory extends Model
     public function jobPosts()
     {
         return $this->hasMany(JobPost::class, 'sub_category_id', 'id');
+    }
+
+    public function getRouteKeyName(): string
+    {
+        return 'uuid';
     }
 }

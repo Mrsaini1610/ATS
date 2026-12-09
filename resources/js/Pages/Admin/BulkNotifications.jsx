@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import SidebarLayout from "@/Components/Admin/Layout/Sidebar";
 import { Head, usePage, router } from "@inertiajs/react";
 import {
@@ -12,6 +12,9 @@ import {
   Send,
   ChevronDown,
   ChevronUp,
+  Clock,
+  XCircle,
+  RefreshCw,
 } from "lucide-react";
 
 const CITIES = [
@@ -65,8 +68,25 @@ export default function BulkNotifications({
   users = [],
   categories = [],
   skills = [],
+  history = [],
+  summary = { total: 0, sent: 0, in_process: 0, failed: 0 },
 }) {
   const { auth, flash } = usePage().props;
+  const [liveSyncedAt, setLiveSyncedAt] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      router.reload({
+        only: ["history", "summary"],
+        preserveScroll: true,
+        preserveState: true,
+        onFinish: () => setLiveSyncedAt(new Date()),
+      });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Fallback demo candidate list if backend prop is empty
   const defaultUsers = [
@@ -179,7 +199,7 @@ export default function BulkNotifications({
 
   return (
     <>
-      <Head title="Bulk Notifications - ATS Admin" />
+      <Head title="Bulk Notifications - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-25">
         {toast && (
@@ -558,6 +578,98 @@ export default function BulkNotifications({
                   : "Dispatches mail queue through configured Laravel SMTP/Mail Service."}
               </p>
             </div>
+          </div>
+        </div>
+
+        {/* Real-Time Broadcast History & Status Breakdown */}
+        <div className="mt-6 bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-gray-900 flex items-center gap-2">
+                <span>Live Broadcast History &amp; Delivery Status</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  LIVE • {liveSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                </span>
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Track sent, in-process, and failed bulk broadcasts in real time.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+                Sent: {summary?.sent ?? history.filter((h) => h.status === "sent").length}
+              </span>
+              <span className="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200">
+                In-Process: {summary?.in_process ?? history.filter((h) => h.status === "in_process").length}
+              </span>
+              <span className="px-2.5 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200">
+                Failed: {summary?.failed ?? history.filter((h) => h.status === "failed").length}
+              </span>
+              <button
+                type="button"
+                onClick={() => router.reload({ only: ["history", "summary"], preserveScroll: true, preserveState: true, onFinish: () => setLiveSyncedAt(new Date()) })}
+                className="p-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-600 cursor-pointer"
+                title="Refresh History"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-100 border-b border-gray-200 text-gray-600 font-bold uppercase text-[10px]">
+                <tr>
+                  <th className="px-4 py-3">Date &amp; Time</th>
+                  <th className="px-4 py-3">Channel</th>
+                  <th className="px-4 py-3">Recipients</th>
+                  <th className="px-4 py-3">Sent By</th>
+                  <th className="px-4 py-3">Message</th>
+                  <th className="px-4 py-3 text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {history.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-gray-400">
+                      No bulk broadcasts recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  history.map((h) => (
+                    <tr key={h.id} className="hover:bg-blue-50/30">
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className="font-semibold text-gray-900 block">{h.date}</span>
+                        {h.timeAgo && <span className="text-[10px] text-gray-400">{h.timeAgo}</span>}
+                      </td>
+                      <td className="px-4 py-3 uppercase font-bold text-indigo-700">{h.channel}</td>
+                      <td className="px-4 py-3 font-bold text-gray-900">{h.recipientCount} candidates</td>
+                      <td className="px-4 py-3 text-gray-700">{h.sentBy}</td>
+                      <td className="px-4 py-3 max-w-md text-gray-600 line-clamp-2">{h.message}</td>
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
+                        {h.status === "sent" && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px]">
+                            <CheckCircle2 className="w-3 h-3" /> Sent
+                          </span>
+                        )}
+                        {h.status === "in_process" && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold text-[11px]">
+                            <Clock className="w-3 h-3" /> In-Process
+                          </span>
+                        )}
+                        {h.status === "failed" && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[11px]">
+                            <XCircle className="w-3 h-3" /> Failed
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

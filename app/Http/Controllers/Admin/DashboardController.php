@@ -41,7 +41,14 @@ class DashboardController extends Controller
         $pendingJobsList = JobPost::where('status', 'pending')
             ->latest()
             ->take(5)
-            ->get(['id', 'uuid', 'title', 'company', 'location']);
+            ->get(['uuid', 'title', 'company', 'location'])
+            ->map(fn($j) => [
+                'id'       => $j->uuid,
+                'uuid'     => $j->uuid,
+                'title'    => $j->title,
+                'company'  => $j->company,
+                'location' => $j->location,
+            ]);
 
         $recentApplications = JobApplication::with(['jobPost'])
             ->latest()
@@ -49,7 +56,8 @@ class DashboardController extends Controller
             ->get()
             ->map(function ($app) {
                 return [
-                    'id'       => $app->id,
+                    'id'       => $app->uuid,
+                    'uuid'     => $app->uuid,
                     'userName' => $app->candidate_name ?? 'Applicant',
                     'userCity' => 'India',
                     'jobTitle' => $app->jobPost->title ?? 'Position',
@@ -64,7 +72,8 @@ class DashboardController extends Controller
             ->get()
             ->map(function ($t) {
                 return [
-                    'id'             => $t->id,
+                    'id'             => $t->uuid,
+                    'uuid'           => $t->uuid,
                     'title'          => $t->title,
                     'priority'       => $t->task_type === 'one_time' ? 'medium' : 'high',
                     'assignedToName' => $t->member->name ?? 'Unassigned',
@@ -125,7 +134,8 @@ class DashboardController extends Controller
             ->get()
             ->map(function ($app) {
                 return [
-                    'id'       => $app->id,
+                    'id'       => $app->uuid,
+                    'uuid'     => $app->uuid,
                     'userName' => $app->candidate_name ?? 'Applicant',
                     'userCity' => 'India',
                     'jobTitle' => $app->jobPost->title ?? 'Position',
@@ -138,9 +148,10 @@ class DashboardController extends Controller
             ->latest()
             ->take(5)
             ->get()
-            ->map(function ($t) {
+            ->map(function ($t) use ($admin) {
                 return [
-                    'id'             => $t->id,
+                    'id'             => $t->uuid,
+                    'uuid'           => $t->uuid,
                     'title'          => $t->title,
                     'priority'       => $t->task_type === 'one_time' ? 'medium' : 'high',
                     'assignedToName' => $admin->name,

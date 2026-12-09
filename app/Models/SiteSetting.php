@@ -19,6 +19,8 @@ class SiteSetting extends Model
      */
     protected $fillable = [
         'id',
+        'key',
+        'value',
         'user_id',
         'enable_email',
         'enable_whatsapp',
@@ -123,4 +125,37 @@ protected function faviconUrl(): Attribute
         return self::all();
     });
 }
+
+    public static function getValue(string $key, $default = null)
+    {
+        $row = self::where('key', $key)->first();
+        return $row ? $row->value : $default;
+    }
+
+    public static function getPublicSettings(): array
+    {
+        $rows = self::query()->pluck('value', 'key')->toArray();
+        return [
+            'whatsapp_channel_url'    => $rows['whatsapp_channel_url'] ?? 'https://whatsapp.com/channel/',
+            'enable_whatsapp_channel' => ($rows['enable_whatsapp_channel'] ?? '1') === '1',
+            'facebook_url'            => $rows['facebook_url'] ?? '#',
+            'instagram_url'           => $rows['instagram_url'] ?? '#',
+            'twitter_url'             => $rows['twitter_url'] ?? '#',
+            'linkedin_url'            => $rows['linkedin_url'] ?? '#',
+            'site_email'              => $rows['site_email'] ?? 'support@atstechnologyhiring.com',
+            'site_phone'              => $rows['site_phone'] ?? '+91 98765 43210',
+            'site_address'            => $rows['site_address'] ?? 'Jaipur, Rajasthan, India',
+        ];
+    }
+
+    public static function setValues(array $values): void
+    {
+        foreach ($values as $key => $val) {
+            self::updateOrCreate(
+                ['key' => $key],
+                ['value' => is_bool($val) ? ($val ? '1' : '0') : ($val ?? '')]
+            );
+        }
+        cache()->forget('site_settings');
+    }
 }

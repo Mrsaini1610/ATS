@@ -147,7 +147,7 @@ export default function Tasks({
 
   // Filter tasks if logged in as team member
   const myTasks = isTeamMember
-    ? tasks.filter((t) => String(t.assignedTo) === String(currentUser?.id))
+    ? tasks.filter((t) => String(t.assignedTo) === String(currentUser?.uuid))
     : tasks;
 
   const filtered = myTasks.filter(
@@ -156,7 +156,7 @@ export default function Tasks({
 
   return (
     <>
-      <Head title="Task Management - ATS Admin" />
+      <Head title="Task Management - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-25">
         {flash?.success && (
@@ -198,7 +198,7 @@ export default function Tasks({
                   >
                     <option value="">-- Manual Task / No Job Linked --</option>
                     {filteredUnassignedJobs.map((job) => (
-                      <option key={job.id} value={job.id}>
+                      <option key={job.uuid} value={job.uuid}>
                         {job.title} — {job.company || "Direct"} ({job.location || "Location not set"})
                       </option>
                     ))}
@@ -280,7 +280,7 @@ export default function Tasks({
                       {activeTeamMembers.map((m) => {
                         const count = Number(m.assigned_tasks_count ?? 0);
                         return (
-                          <option key={m.id} value={m.id}>
+                          <option key={m.uuid} value={m.uuid}>
                             {count === 0 ? "⭐ " : ""}{m.name} ({count} {count === 1 ? "task" : "tasks"}) - {m.role?.replace("_", " ")}
                           </option>
                         );

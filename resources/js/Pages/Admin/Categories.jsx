@@ -16,6 +16,9 @@ import {
   Briefcase,
   Check,
   Sparkles,
+  ArrowUp,
+  ArrowDown,
+  Save,
 } from "lucide-react";
 import { updateAdminField } from "@/Components/Admin/liveValidation";
 
@@ -37,18 +40,52 @@ export default function Categories({ categories = [] }) {
   const [expandedId, setExpandedId] = useState(null);
   const [modal, setModal] = useState(null); // { mode: 'cat' | 'sub', action: 'add' | 'edit', parentUuid?: string, uuid?: string }
   const [deleteModal, setDeleteModal] = useState(null); // { type: 'category' | 'subcategory', uuid: string, catUuid?: string, subUuid?: string, name?: string }
+  const [sortOrders, setSortOrders] = useState(() =>
+    categories.reduce((acc, c, idx) => ({ ...acc, [c.uuid]: c.sort_order ?? idx + 1 }), {})
+  );
+  const [orderDirty, setOrderDirty] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+
+  React.useEffect(() => {
+    setSortOrders(categories.reduce((acc, c, idx) => ({ ...acc, [c.uuid]: c.sort_order ?? idx + 1 }), {}));
+    setOrderDirty(false);
+  }, [categories]);
+
+  const handleSortInput = (uuid, val) => {
+    const num = Math.max(0, parseInt(val || "0", 10) || 0);
+    setSortOrders((prev) => ({ ...prev, [uuid]: num }));
+    setOrderDirty(true);
+  };
+
+  const handleSaveSortOrder = () => {
+    setSavingOrder(true);
+    const payload = categories.map((c) => ({
+      uuid: c.uuid,
+      sort_order: Number(sortOrders[c.uuid] ?? c.sort_order ?? 0),
+    }));
+    router.post(
+      route("admin.categories.reorder"),
+      { orders: payload },
+      {
+        preserveScroll: true,
+        onSuccess: () => setOrderDirty(false),
+        onFinish: () => setSavingOrder(false),
+      }
+    );
+  };
 
   const { data, setData, post, put, processing, reset, errors, clearErrors, setError } = useForm({
     name: "",
     icon: "📁",
     parent_uuid: "",
     status: "active",
+    sort_order: 0,
   });
 
   const openAddCategoryModal = () => {
     clearErrors();
     reset();
-    setData({ name: "", icon: "📁", parent_uuid: "", status: "active" });
+    setData({ name: "", icon: "📁", parent_uuid: "", status: "active", sort_order: categories.length + 1 });
     setModal({ mode: "cat", action: "add" });
   };
 
@@ -59,6 +96,7 @@ export default function Categories({ categories = [] }) {
       icon: cat.icon || "📁",
       parent_uuid: "",
       status: cat.status || "active",
+      sort_order: cat.sort_order ?? 0,
     });
     setModal({ mode: "cat", action: "edit", uuid: cat.uuid });
   };
@@ -178,7 +216,7 @@ export default function Categories({ categories = [] }) {
 
   return (
     <>
-      <Head title="Job Categories - ATS Admin" />
+      <Head title="Job Categories - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6">
         {/* Flash Message */}
@@ -259,18 +297,32 @@ export default function Categories({ categories = [] }) {
                 </div>
 
                 {modal.mode === "cat" && (
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                      Status
-                    </label>
-                    <select
-                      value={data.status}
-                      onChange={(e) => setData("status", e.target.value)}
-                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm outline-none bg-white"
-                    >
-                      <option value="active">Active</option>
-                      <option value="inactive">Inactive</option>
-                    </select>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                        Status
+                      </label>
+                      <select
+                        value={data.status}
+                        onChange={(e) => setData("status", e.target.value)}
+                        className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm outline-none bg-white"
+                      >
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                        Scroller Sort Order
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={data.sort_order ?? 0}
+                        onChange={(e) => setData("sort_order", Number(e.target.value))}
+                        className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm outline-none bg-white"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -345,15 +397,27 @@ export default function Categories({ categories = [] }) {
             </div>
           </div>
 
-          {can("create_categories") && (
-            <button
-              type="button"
-              onClick={openAddCategoryModal}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-600/30 transition cursor-pointer shrink-0"
-            >
-              <Plus className="w-4 h-4" /> Add New Category
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {(can("reorder_categories") || can("edit_categories")) && orderDirty && (
+              <button
+                type="button"
+                onClick={handleSaveSortOrder}
+                disabled={savingOrder}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition cursor-pointer shrink-0"
+              >
+                <Save className="w-4 h-4" /> {savingOrder ? "Saving Order..." : "Save Scroller Order"}
+              </button>
+            )}
+            {can("create_categories") && (
+              <button
+                type="button"
+                onClick={openAddCategoryModal}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-blue-600/30 transition cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" /> Add New Category
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Top Summary Stats Cards */}
@@ -518,6 +582,19 @@ export default function Categories({ categories = [] }) {
                     </button>
 
                     <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-3 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                      {(can("reorder_categories") || can("edit_categories")) && (
+                        <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1" onClick={(e) => e.stopPropagation()}>
+                          <span className="text-[10px] font-bold text-slate-500">Order:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={sortOrders[cat.uuid] ?? cat.sort_order ?? 0}
+                            onChange={(e) => handleSortInput(cat.uuid, e.target.value)}
+                            className="w-12 px-1.5 py-0.5 text-center border border-slate-200 rounded-md text-xs font-bold bg-white outline-none focus:ring-1 focus:ring-blue-500"
+                            title="Jobs Page Scroller Sort Order (smaller number shows first)"
+                          />
+                        </div>
+                      )}
                       {(can("create_subcategories") || can("edit_categories") || can("status_categories") || can("delete_categories")) && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           {can("create_subcategories") && (

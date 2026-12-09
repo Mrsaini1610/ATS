@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\EmailLog;
 use App\Models\Interview;
 use App\Models\JobApplication;
 use App\Models\JobPost;
@@ -12,8 +13,10 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 class AuditLogService
@@ -77,7 +80,32 @@ class AuditLogService
                 $details['device_name'] = self::resolveDeviceName($req, $details, $platform);
             }
 
-            // Capture location (city / region)
+            // Capture location (area / city / state) & lat/lng coordinates
+            if (empty($details['latitude']) && empty($details['longitude'])) {
+                $reqLat = $req?->input('latitude') ?? $req?->header('X-User-Latitude');
+                $reqLng = $req?->input('longitude') ?? $req?->header('X-User-Longitude');
+                if (is_numeric($reqLat) && is_numeric($reqLng)) {
+                    $details['latitude'] = (float) $reqLat;
+                    $details['longitude'] = (float) $reqLng;
+                } elseif (!empty($actorData['id']) && ($actorData['type'] ?? '') === 'candidate') {
+                    $candUser = $actor instanceof \App\Models\User ? $actor : User::find($actorData['id']);
+                    if ($candUser) {
+                        $candLat = $candUser->latitude ?? $candUser->web_latitude ?? $candUser->app_latitude;
+                        $candLng = $candUser->longitude ?? $candUser->web_longitude ?? $candUser->app_longitude;
+                        if ($candLat && $candLng) {
+                            $details['latitude'] = (float) $candLat;
+                            $details['longitude'] = (float) $candLng;
+                        }
+                        if (empty($details['area']) && !empty($candUser->area)) {
+                            $details['area'] = $candUser->area;
+                        }
+                        if (empty($details['city']) && !empty($candUser->city)) {
+                            $details['city'] = $candUser->city;
+                        }
+                    }
+                }
+            }
+
             if (empty($details['location'])) {
                 $loc = self::resolveLocation($req, $actorData, $details);
                 if ($loc) {
@@ -183,7 +211,7 @@ class AuditLogService
     /**
      * Resolve the current actor (Admin, Candidate, or System).
      */
-    protected static function resolveActor($actor = null, ?Request $request = null): array
+    public static function resolveActor($actor = null, ?Request $request = null): array
     {
         if ($actor) {
             if ($actor instanceof \App\Models\Admin) {
@@ -326,6 +354,7 @@ class AuditLogService
 
             $path = $req->path();
             if (
+                $req->header('X-Inertia-Partial-Data') ||
                 str_starts_with($path, 'build/') ||
                 str_starts_with($path, 'storage/') ||
                 str_starts_with($path, '_') ||
@@ -333,6 +362,7 @@ class AuditLogService
                 str_contains($path, 'unread-count') ||
                 str_contains($path, 'set-offline') ||
                 str_contains($path, 'notifications-sync') ||
+                str_contains($path, 'notifications/live-sync') ||
                 str_contains($path, 'live-presence') ||
                 $path === 'up'
             ) {
@@ -362,12 +392,24 @@ class AuditLogService
                 $platform = 'app';
             }
 
-            // Anti-spam throttling: Do not flood duplicate page visits within 45 seconds from same user/IP & URL
-            $cacheKey = 'audit_page_view_' . md5(($actorData['id'] ?? $ip) . '_' . $path);
+            // Use explicit screen path for mobile app page views (instead of `/api/activity/track`)
+            $cleanPath = '/' . ltrim($path, '/');
+            if ($platform === 'app' && !empty($extra['path'])) {
+                $cleanPath = '/' . ltrim((string) $extra['path'], '/');
+            } elseif ($platform === 'app' && !empty($url)) {
+                $parsedPath = parse_url($url, PHP_URL_PATH);
+                if (!empty($parsedPath)) {
+                    $cleanPath = '/' . ltrim((string) $parsedPath, '/');
+                }
+            }
+
+            // Anti-spam throttling: 5s per screen for Mobile App navigation, 120s for Web
+            $throttleSeconds = $platform === 'app' ? 5 : 120;
+            $cacheKey = 'audit_page_view_' . md5(($actorData['id'] ?? $ip) . '_' . $cleanPath);
             if (\Illuminate\Support\Facades\Cache::has($cacheKey)) {
                 return null;
             }
-            \Illuminate\Support\Facades\Cache::put($cacheKey, 1, now()->addSeconds(45));
+            \Illuminate\Support\Facades\Cache::put($cacheKey, 1, now()->addSeconds($throttleSeconds));
 
             $platformTag = $platform === 'app' ? 'Mobile App' : ($isAdminRoute ? 'Admin Panel' : 'Website');
             $actorLabel = match ($actorData['type']) {
@@ -377,15 +419,30 @@ class AuditLogService
                 default       => $actorData['name'],
             };
 
-            $description = "{$actorLabel} visited {$pageTitle} on {$platformTag}";
+            $filterBits = [];
+            if (!empty($extra['search'])) {
+                $filterBits[] = 'Search: "' . $extra['search'] . '"';
+            }
+            if (!empty($extra['category'])) {
+                $filterBits[] = 'Category: ' . $extra['category'];
+            }
+            if (!empty($extra['location'])) {
+                $filterBits[] = 'Location: ' . $extra['location'];
+            }
+            $contextSuffix = !empty($filterBits) ? ' (' . implode(', ', $filterBits) . ')' : '';
+
+            $actionSummary = "Opened {$pageTitle} ({$cleanPath}){$contextSuffix}";
+            $description = "{$actorLabel} visited {$pageTitle} ({$cleanPath}) on {$platformTag}{$contextSuffix}";
 
             $details = array_merge([
-                'page'       => $pageTitle,
-                'path'       => '/' . ltrim($path, '/'),
-                'url'        => $pageUrl,
-                'platform'   => $platform,
-                'ip'         => $ip,
-                'user_agent' => substr($req->userAgent() ?? '', 0, 500),
+                'page'           => $pageTitle,
+                'page_name'      => $pageTitle,
+                'path'           => $cleanPath,
+                'url'            => $pageUrl,
+                'action_summary' => $actionSummary,
+                'platform'       => $platform,
+                'ip'             => $ip,
+                'user_agent'     => substr($req->userAgent() ?? '', 0, 500),
             ], $extra);
 
             return self::log(
@@ -519,14 +576,83 @@ class AuditLogService
     {
         $incomplete = [];
 
+        // 0. Abandoned / Incomplete Job Applications (clicked Apply, did not finish submitting)
+        try {
+            $abandonedLogs = AuditLog::query()
+                ->where('status', 'incomplete')
+                ->whereIn('action', ['job_apply_abandoned', 'job_apply_step', 'job_apply_started'])
+                ->latest('updated_at')
+                ->limit(40)
+                ->get();
+
+            $seenApplyKeys = [];
+            foreach ($abandonedLogs as $log) {
+                $details = is_array($log->details) ? $log->details : [];
+                if (!empty($details['completed'])) {
+                    continue;
+                }
+
+                $jobUuid = (string) ($details['job_uuid'] ?? $log->entity_id ?? '');
+                $jobId = $details['job_id'] ?? null;
+                $actorId = $log->actor_id;
+                $dedupeKey = ($actorId ?: $log->ip_address) . '_' . ($jobUuid ?: $log->id);
+                if (isset($seenApplyKeys[$dedupeKey])) {
+                    continue;
+                }
+                $seenApplyKeys[$dedupeKey] = true;
+
+                // Skip if candidate subsequently completed applying for this job
+                if ($actorId && ($jobUuid !== '' || $jobId)) {
+                    $alreadyApplied = JobApplication::query()
+                        ->where('candidate_id', $actorId)
+                        ->where(function ($q) use ($jobUuid, $jobId) {
+                            if ($jobUuid !== '') {
+                                $q->where('job_uuid', $jobUuid);
+                            }
+                            if ($jobId) {
+                                $q->orWhere('job_id', $jobId);
+                            }
+                        })
+                        ->exists();
+                    if ($alreadyApplied) {
+                        continue;
+                    }
+                }
+
+                $cand = $actorId ? User::find($actorId) : null;
+                $candName = $cand?->full_name ?: $log->actor_name ?: 'Candidate';
+                $jobTitle = $details['job_title'] ?? 'Job Opening';
+                $company = $details['company'] ?? 'Employer';
+                $step = (int) ($details['last_step'] ?? $details['step'] ?? 1);
+                $stepName = $details['last_step_name'] ?? $details['step_name'] ?? "Step {$step}";
+                $isAbandoned = ($log->action === 'job_apply_abandoned') || !empty($details['abandoned']);
+
+                $incomplete[] = [
+                    'id'             => 'apply-incomplete-' . $log->id,
+                    'type'           => 'job_apply_incomplete',
+                    'category'       => 'Abandoned Job Application',
+                    'severity'       => $isAbandoned ? 'danger' : 'warning',
+                    'title'          => "{$candName} - Left Apply Incomplete: {$jobTitle}",
+                    'description'    => $log->description ?: "Clicked Apply on '{$jobTitle}' ({$company}) but did not complete submitting.",
+                    'stalled_reason' => "Stopped at Step {$step} of 4 ({$stepName})" . (!empty($details['time_spent_seconds']) ? " • {$details['time_spent_seconds']}s" : ''),
+                    'actor_name'     => $candName,
+                    'actor_email'    => $cand?->email ?: $log->actor_email,
+                    'actor_phone'    => $cand?->phone,
+                    'platform'       => $log->platform ?: 'app',
+                    'created_at'     => $log->updated_at ? $log->updated_at->format('d M Y, h:i A') : 'N/A',
+                    'time_ago'       => $log->updated_at ? $log->updated_at->diffForHumans() : 'Recently',
+                    'action_url'     => url('/admin/jobs'),
+                ];
+            }
+        } catch (Throwable $e) {}
+
         // 1. Candidates who registered but have incomplete profiles (no resume, missing title/city, etc.)
         try {
             $incompleteCandidates = User::query()
                 ->where(function ($q) {
-                    $q->whereNull('resume_url')
-                      ->orWhereNull('city')
+                    $q->whereNull('city')
                       ->orWhereNull('phone')
-                      ->orWhere('is_profile_completed', false);
+                      ->orWhere('is_profile_complete', false);
                 })
                 ->latest()
                 ->limit(20)
@@ -534,10 +660,10 @@ class AuditLogService
 
             foreach ($incompleteCandidates as $user) {
                 $missing = [];
-                if (empty($user->resume_url)) $missing[] = 'Resume / CV not uploaded';
+                if (empty($user->email)) $missing[] = 'Email missing';
                 if (empty($user->city)) $missing[] = 'City / Location missing';
                 if (empty($user->job_title)) $missing[] = 'Target Designation missing';
-                if (empty($user->experience)) $missing[] = 'Experience details missing';
+                if (empty($user->total_experience_years)) $missing[] = 'Experience details missing';
 
                 $incomplete[] = [
                     'id'             => 'user-' . $user->id,
@@ -648,9 +774,297 @@ class AuditLogService
     }
 
     /**
-     * Read and parse the server `laravel.log` file.
+     * Translate a raw SystemErrorLog record into human-understandable plain-language details.
      */
-    public static function getServerLogDetails(int $maxLines = 300): array
+    public static function explainSystemError(SystemErrorLog $err): array
+    {
+        $msg = (string) ($err->message ?? '');
+        $cls = (string) ($err->exception_class ?? '');
+        $file = (string) ($err->file ?? '');
+        $line = $err->line ? ':' . $err->line : '';
+        $shortLoc = $file
+            ? preg_replace('#^.*?/(app|routes|resources|config|database|vendor)/#', '$1/', str_replace('\\', '/', $file)) . $line
+            : 'Unknown location';
+
+        $code = (int) ($err->status_code ?? 500);
+        $title = 'Application / Server Error';
+        $explanation = 'System request run karte waqt ek unexpected error aaya.';
+        $fix = 'Affected URL aur code file check karein; agar bar-bar aaye to developer ko stack trace share karein.';
+        $severity = $code >= 500 ? 'critical' : 'warning';
+
+        if (stripos($msg, 'SMTP') !== false || stripos($msg, 'Connection could not be established') !== false || stripos($msg, 'Authentication failed') !== false || stripos($cls, 'Mailer') !== false || stripos($cls, 'TransportException') !== false) {
+            $title = 'Email Server (SMTP) Failure';
+            $explanation = 'Email bhejte waqt mail server connect ya authenticate nahi ho paya.';
+            $fix = '.env me MAIL_HOST, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD verify karein.';
+            $severity = 'critical';
+        } elseif ($cls === 'ClientJavaScriptError' || stripos($msg, '[Frontend JS Error]') !== false) {
+            $title = 'Browser / Frontend JavaScript Crash';
+            $explanation = 'User ke browser (React/UI) me script run karte waqt runtime error aaya.';
+            $fix = 'Affected page URL aur browser console error check karein.';
+            $severity = 'warning';
+        } elseif (stripos($cls, 'ReflectionException') !== false || stripos($msg, 'Class "') !== false && stripos($msg, 'does not exist') !== false || stripos($msg, 'not found') !== false) {
+            $title = 'Missing Class / Controller Reference';
+            $explanation = 'Code ne ek aisi class ya controller import/call ki jo us path par exist nahi karti.';
+            $fix = 'Route ya file ka namespace/use import check karein.';
+            $severity = 'critical';
+        } elseif (stripos($cls, 'QueryException') !== false || stripos($cls, 'PDOException') !== false || stripos($msg, 'SQLSTATE') !== false) {
+            $title = 'Database Query Error (SQL)';
+            $explanation = 'Database read/write karte waqt table, column ya SQL syntax issue aaya.';
+            $fix = 'Pending migrations run hui hain ya nahi (`php artisan migrate`) aur column names check karein.';
+            $severity = 'critical';
+        } elseif (stripos($cls, 'NotFoundHttpException') !== false || $code === 404) {
+            $title = 'Page / API Endpoint Not Found (404)';
+            $explanation = 'Kisi ne aisa URL ya API path open kiya jo system me registered nahi hai.';
+            $fix = 'Link ya route spelling verify karein.';
+            $severity = 'info';
+        } elseif (stripos($cls, 'MethodNotAllowedHttpException') !== false || $code === 405) {
+            $title = 'Wrong Request Method (405)';
+            $explanation = 'Endpoint par galat HTTP method (jaise POST ki jagah GET) bheja gaya.';
+            $fix = 'Frontend form/button request method check karein.';
+            $severity = 'warning';
+        } elseif (stripos($cls, 'TokenMismatchException') !== false || $code === 419) {
+            $title = 'Session / Page Expired (419 CSRF)';
+            $explanation = 'User ka form page kaafi der khula raha jisse security token expire ho gaya.';
+            $fix = 'User ko page refresh karke dubara submit karna hoga.';
+            $severity = 'info';
+        } elseif (stripos($cls, 'AuthenticationException') !== false || stripos($cls, 'AuthorizationException') !== false || $code === 401 || $code === 403) {
+            $title = 'Login / Permission Denied (' . ($code ?: 403) . ')';
+            $explanation = 'Bina login ya bina required role permission ke protected page/action access hua.';
+            $fix = 'Admin Permissions matrix me user ke rights check karein.';
+            $severity = 'warning';
+        } elseif (stripos($msg, 'Attempt to read property') !== false || stripos($msg, 'on null') !== false || stripos($msg, 'Undefined array key') !== false || stripos($msg, 'Undefined variable') !== false) {
+            $title = 'Missing Data / Null Field Error';
+            $explanation = 'Code kisi empty/null record ya missing field ko read karne ki koshish kar raha tha.';
+            $fix = 'Referenced data delete hua hoga ya null check missing hai.';
+            $severity = 'critical';
+        } elseif (stripos($cls, 'Console') !== false || stripos($msg, 'option does not exist') !== false) {
+            $title = 'Backend Command / Artisan Error';
+            $explanation = 'Server terminal / scheduler command galat flag ya argument ke saath run hui.';
+            $fix = 'Artisan command syntax verify karein.';
+            $severity = 'warning';
+        }
+
+        return [
+            'friendly_title'    => $title,
+            'plain_explanation' => $explanation,
+            'suggested_fix'     => $fix,
+            'short_location'    => $shortLoc,
+            'severity'          => $severity,
+        ];
+    }
+
+    /**
+     * Build unified real-time Email Delivery Report (Sent, In-Process/Queued, Failed/Skipped)
+     * combining `email_logs`, queue `jobs`, `failed_jobs`, and historical `MailService:` lines in `laravel.log`.
+     */
+    public static function getEmailDeliveryReport(int $limit = 150): array
+    {
+        $items = [];
+        $dedupeKeys = [];
+
+        // 1. Primary DB Table: email_logs
+        try {
+            if (Schema::hasTable('email_logs')) {
+                $dbRows = EmailLog::with('user:id,uuid,full_name,phone')
+                    ->latest('id')
+                    ->limit($limit)
+                    ->get();
+
+                foreach ($dbRows as $row) {
+                    $status = strtolower((string) ($row->status ?: 'sent'));
+                    if (in_array($status, ['queued', 'pending', 'sending', 'processing', 'in_process'], true)) {
+                        $status = 'in_process';
+                    } elseif (in_array($status, ['failed', 'error', 'bounced'], true)) {
+                        $status = 'failed';
+                    } else {
+                        $status = 'sent';
+                    }
+
+                    $ts = $row->sent_at ?: $row->created_at;
+                    $key = strtolower(trim((string) $row->to)) . '|' . substr(strtolower(trim((string) $row->subject)), 0, 50) . '|' . ($ts ? $ts->format('Y-m-d H:i') : '');
+                    $dedupeKeys[$key] = true;
+
+                    $items[] = [
+                        'id'              => 'db_' . $row->id,
+                        'source'          => 'Database',
+                        'recipient_email' => $row->to ?: 'N/A',
+                        'recipient_name'  => $row->user?->full_name,
+                        'from_email'      => $row->from ?: MailService::MAIN_EMAIL,
+                        'subject'         => $row->subject ?: 'Email Notification',
+                        'template'        => $row->body_html && str_starts_with($row->body_html, 'Template:') ? trim(substr($row->body_html, 9)) : null,
+                        'status'          => $status,
+                        'error_reason'    => $row->error_message,
+                        'timestamp'       => $ts ? $ts->toIso8601String() : now()->toIso8601String(),
+                        'time_display'    => $ts ? $ts->timezone(config('app.timezone', 'Asia/Kolkata'))->format('d M Y, h:i:s A') : 'N/A',
+                    ];
+                }
+            }
+        } catch (Throwable $e) {}
+
+        // 2. Active Queue Jobs (In-Process / Pending Mail or Notification Jobs)
+        try {
+            if (Schema::hasTable('jobs')) {
+                $queued = DB::table('jobs')->orderByDesc('id')->limit(50)->get();
+                foreach ($queued as $job) {
+                    $payload = json_decode((string) $job->payload, true) ?: [];
+                    $displayName = (string) ($payload['displayName'] ?? 'QueuedJob');
+                    if (stripos($displayName, 'Mail') === false && stripos($displayName, 'Email') === false && stripos($displayName, 'Notification') === false) {
+                        continue;
+                    }
+                    $ts = Carbon::createFromTimestamp((int) $job->created_at, config('app.timezone', 'Asia/Kolkata'));
+                    $items[] = [
+                        'id'              => 'job_' . $job->id,
+                        'source'          => 'Queue Job #' . $job->id,
+                        'recipient_email' => 'Queued (' . class_basename($displayName) . ')',
+                        'recipient_name'  => null,
+                        'from_email'      => MailService::MAIN_EMAIL,
+                        'subject'         => class_basename($displayName) . ' (Attempts: ' . ($job->attempts ?? 0) . ')',
+                        'template'        => null,
+                        'status'          => 'in_process',
+                        'error_reason'    => null,
+                        'timestamp'       => $ts->toIso8601String(),
+                        'time_display'    => $ts->format('d M Y, h:i:s A'),
+                    ];
+                }
+            }
+        } catch (Throwable $e) {}
+
+        // 3. Failed Queue Jobs
+        try {
+            if (Schema::hasTable('failed_jobs')) {
+                $failed = DB::table('failed_jobs')->orderByDesc('id')->limit(50)->get();
+                foreach ($failed as $fj) {
+                    $payload = json_decode((string) $fj->payload, true) ?: [];
+                    $displayName = (string) ($payload['displayName'] ?? 'FailedJob');
+                    if (stripos($displayName, 'Mail') === false && stripos($displayName, 'Email') === false && stripos($displayName, 'Notification') === false) {
+                        continue;
+                    }
+                    $ts = $fj->failed_at ? Carbon::parse($fj->failed_at, config('app.timezone', 'Asia/Kolkata')) : now();
+                    $items[] = [
+                        'id'              => 'fjob_' . $fj->id,
+                        'source'          => 'Failed Queue #' . $fj->id,
+                        'recipient_email' => 'Queue Recipient',
+                        'recipient_name'  => null,
+                        'from_email'      => MailService::MAIN_EMAIL,
+                        'subject'         => class_basename($displayName),
+                        'template'        => null,
+                        'status'          => 'failed',
+                        'error_reason'    => substr(trim(strtok((string) $fj->exception, "\n") ?: 'Queue failure'), 0, 260),
+                        'timestamp'       => $ts->toIso8601String(),
+                        'time_display'    => $ts->format('d M Y, h:i:s A'),
+                    ];
+                }
+            }
+        } catch (Throwable $e) {}
+
+        // 4. Parse Historical MailService Lines from storage/logs/laravel.log
+        try {
+            $logPath = storage_path('logs/laravel.log');
+            if (File::exists($logPath)) {
+                $lines = [];
+                $file = new \SplFileObject($logPath, 'r');
+                $file->seek(PHP_INT_MAX);
+                $totalLines = $file->key();
+                $file->seek(max(0, $totalLines - 1500));
+                while (!$file->eof()) {
+                    $l = $file->fgets();
+                    if ($l !== false && stripos($l, 'MailService:') !== false) {
+                        $lines[] = $l;
+                    }
+                }
+
+                $lines = array_reverse($lines);
+                foreach ($lines as $idx => $line) {
+                    if (count($items) >= $limit * 2) {
+                        break;
+                    }
+                    if (!preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+\w+\.([A-Z]+):\s+(.*)$/', trim($line), $m)) {
+                        continue;
+                    }
+                    $rawTs = $m[1];
+                    $msg = trim($m[3]);
+                    $tz = config('app.timezone', 'Asia/Kolkata');
+                    $ts = Carbon::parse($rawTs, $tz);
+
+                    $status = 'sent';
+                    $recipient = 'Unknown';
+                    $from = MailService::MAIN_EMAIL;
+                    $subject = 'System Email';
+                    $template = null;
+                    $errorReason = null;
+
+                    if (preg_match('/MailService:\s+View email \[([^\]]+)\] sent to (.+?) from ([^\s|]+) \| Subject:\s*(.+)$/i', $msg, $pm)) {
+                        $status = 'sent';
+                        $template = trim($pm[1]);
+                        $recipient = trim($pm[2], " \"[]");
+                        $from = trim($pm[3]);
+                        $subject = trim($pm[4]);
+                    } elseif (preg_match('/MailService:\s+Raw HTML email sent to (.+?) from ([^\s|]+) \| Subject:\s*(.+)$/i', $msg, $pm)) {
+                        $status = 'sent';
+                        $recipient = trim($pm[1], " \"[]");
+                        $from = trim($pm[2]);
+                        $subject = trim($pm[3]);
+                    } elseif (preg_match('/MailService:\s+Failed sending (?:view|raw HTML) email (?:\[([^\]]+)\] )?to (.+?) \| Error:\s*(.+)$/i', $msg, $pm)) {
+                        $status = 'failed';
+                        $template = !empty($pm[1]) ? trim($pm[1]) : null;
+                        $recipient = trim($pm[2], " \"[]");
+                        $errorReason = trim($pm[3]);
+                        $subject = $template ? "Email ({$template})" : 'Email Send Failed';
+                    } elseif (preg_match('/MailService:\s+Skipping email \[([^\]]+)\] because (.+)$/i', $msg, $pm)) {
+                        $status = 'failed';
+                        $template = trim($pm[1]);
+                        $recipient = 'Skipped (SMTP Unavailable)';
+                        $errorReason = trim($pm[2]);
+                        $subject = "Skipped ({$template})";
+                    } else {
+                        continue;
+                    }
+
+                    $dedupeKey = strtolower($recipient) . '|' . substr(strtolower($subject), 0, 50) . '|' . $ts->format('Y-m-d H:i');
+                    if (isset($dedupeKeys[$dedupeKey])) {
+                        continue;
+                    }
+                    $dedupeKeys[$dedupeKey] = true;
+
+                    $items[] = [
+                        'id'              => 'srv_' . $idx . '_' . $ts->timestamp,
+                        'source'          => 'Server Log',
+                        'recipient_email' => $recipient,
+                        'recipient_name'  => null,
+                        'from_email'      => $from,
+                        'subject'         => $subject,
+                        'template'        => $template,
+                        'status'          => $status,
+                        'error_reason'    => $errorReason,
+                        'timestamp'       => $ts->toIso8601String(),
+                        'time_display'    => $ts->format('d M Y, h:i:s A'),
+                    ];
+                }
+            }
+        } catch (Throwable $e) {}
+
+        usort($items, fn($a, $b) => strcmp($b['timestamp'], $a['timestamp']));
+        $items = array_slice($items, 0, $limit);
+
+        $sentCount = count(array_filter($items, fn($x) => $x['status'] === 'sent'));
+        $inProcessCount = count(array_filter($items, fn($x) => $x['status'] === 'in_process'));
+        $failedCount = count(array_filter($items, fn($x) => $x['status'] === 'failed'));
+
+        return [
+            'stats' => [
+                'total'      => count($items),
+                'sent'       => $sentCount,
+                'in_process' => $inProcessCount,
+                'failed'     => $failedCount,
+            ],
+            'emails' => $items,
+        ];
+    }
+
+    /**
+     * Read and parse the server `laravel.log` file with clear summaries.
+     */
+    public static function getServerLogDetails(int $maxLines = 500): array
     {
         $logPath = storage_path('logs/laravel.log');
 
@@ -662,6 +1076,7 @@ class AuditLogService
                 'size_bytes'   => 0,
                 'updated_at'   => 'N/A',
                 'total_lines'  => 0,
+                'counts'       => ['total' => 0, 'error' => 0, 'warning' => 0, 'info' => 0, 'mail_sent' => 0, 'mail_failed' => 0],
                 'recent_logs'  => [],
                 'raw_content'  => 'Log file does not exist yet.',
             ];
@@ -669,9 +1084,11 @@ class AuditLogService
 
         $size = File::size($logPath);
         $sizeFormatted = self::formatBytes($size);
-        $updatedAt = Carbon::createFromTimestamp(File::lastModified($logPath))->diffForHumans();
+        $lastModTs = File::lastModified($logPath);
+        $tz = config('app.timezone', 'Asia/Kolkata');
+        $updatedAt = Carbon::createFromTimestamp($lastModTs, $tz)->format('d M Y, h:i:s A')
+            . ' (' . Carbon::createFromTimestamp($lastModTs, $tz)->diffForHumans() . ')';
 
-        // Read last N lines using tail-like approach efficiently
         $lines = [];
         $file = new \SplFileObject($logPath, 'r');
         $file->seek(PHP_INT_MAX);
@@ -687,24 +1104,44 @@ class AuditLogService
             }
         }
 
-        // Parse structured log chunks
         $parsedLogs = [];
         $currentLog = null;
 
         foreach ($lines as $line) {
-            // Regex to match Laravel standard log line: [2026-11-03 17:19:00] local.ERROR: message
             if (preg_match('/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+\w+\.([A-Z]+):\s+(.*)$/', $line, $matches)) {
                 if ($currentLog) {
                     $parsedLogs[] = $currentLog;
                 }
+                $msg = trim($matches[3]);
+                $lvl = $matches[2];
+                $cat = 'system';
+                $summary = $msg;
+
+                if (stripos($msg, 'MailService:') !== false) {
+                    $cat = 'mail';
+                    if (stripos($msg, 'sent to') !== false) {
+                        $summary = preg_replace('/^MailService:\s*/i', 'Email Sent ✅ — ', $msg);
+                    } elseif (stripos($msg, 'Failed') !== false || stripos($msg, 'Skipping') !== false) {
+                        $summary = preg_replace('/^MailService:\s*/i', 'Email Failed ❌ — ', $msg);
+                    }
+                } elseif ($lvl === 'ERROR' || $lvl === 'CRITICAL' || $lvl === 'EMERGENCY') {
+                    $cat = 'error';
+                    $cleanMsg = preg_replace('/\s*\{"exception":.*$/s', '', $msg);
+                    $summary = 'Server Error ❌ — ' . trim($cleanMsg);
+                } elseif (stripos($msg, 'Log file cleared') !== false) {
+                    $cat = 'system';
+                    $summary = 'Log Maintenance — ' . $msg;
+                }
+
                 $currentLog = [
-                    'timestamp' => $matches[1],
-                    'level'     => $matches[2], // ERROR, INFO, WARNING, DEBUG
-                    'message'   => $matches[3],
-                    'stack'     => '',
+                    'timestamp'        => $matches[1],
+                    'level'            => $lvl,
+                    'category'         => $cat,
+                    'friendly_summary' => $summary,
+                    'message'          => $msg,
+                    'stack'            => '',
                 ];
             } elseif ($currentLog) {
-                // Stack trace line
                 $currentLog['stack'] .= $line;
             }
         }
@@ -713,8 +1150,15 @@ class AuditLogService
             $parsedLogs[] = $currentLog;
         }
 
-        // Reverse so newest logs are first
         $parsedLogs = array_reverse($parsedLogs);
+        $counts = [
+            'total'       => count($parsedLogs),
+            'error'       => count(array_filter($parsedLogs, fn($e) => in_array($e['level'], ['ERROR', 'CRITICAL', 'EMERGENCY'], true))),
+            'warning'     => count(array_filter($parsedLogs, fn($e) => $e['level'] === 'WARNING')),
+            'info'        => count(array_filter($parsedLogs, fn($e) => $e['level'] === 'INFO')),
+            'mail_sent'   => count(array_filter($parsedLogs, fn($e) => $e['category'] === 'mail' && str_contains($e['friendly_summary'], 'Sent'))),
+            'mail_failed' => count(array_filter($parsedLogs, fn($e) => $e['category'] === 'mail' && str_contains($e['friendly_summary'], 'Failed'))),
+        ];
 
         return [
             'exists'       => true,
@@ -723,6 +1167,7 @@ class AuditLogService
             'size_bytes'   => $size,
             'updated_at'   => $updatedAt,
             'total_lines'  => $totalLines,
+            'counts'       => $counts,
             'recent_logs'  => array_slice($parsedLogs, 0, 150),
             'raw_content'  => implode('', array_slice($lines, -100)),
         ];
@@ -802,9 +1247,15 @@ class AuditLogService
      */
     public static function resolveLocation(?Request $req, array $actorData = [], array $details = []): ?string
     {
-        // 1. Details payload
-        if (!empty($details['location'])) return (string) $details['location'];
-        if (!empty($details['city'])) return (string) $details['city'];
+        // 1. Details payload (prefer area + city combination)
+        if (!empty($details['location']) && $details['location'] !== 'Localhost / Dev') {
+            return (string) $details['location'];
+        }
+        $detArea = $details['area'] ?? null;
+        $detCity = $details['city'] ?? null;
+        if ($detArea || $detCity) {
+            return collect([$detArea, $detCity])->filter()->implode(', ');
+        }
 
         // 2. Request headers
         if ($req) {
@@ -821,25 +1272,25 @@ class AuditLogService
             $inputLoc = $req->input('location') ?? $req->input('user_location');
             if ($inputLoc) return (string) $inputLoc;
 
+            $inputArea = $req->input('area');
             $inputCity = $req->input('city');
-            if ($inputCity) {
+            if ($inputArea || $inputCity) {
                 $state = $req->input('state');
-                return $state ? "{$inputCity}, {$state}" : (string) $inputCity;
+                return collect([$inputArea, $inputCity, $state])->filter()->implode(', ');
             }
         }
 
         // 4. Candidate user profile
-        if (!empty($actorData['city'])) {
-            return !empty($actorData['state']) ? "{$actorData['city']}, {$actorData['state']}" : $actorData['city'];
-        }
-
         if (!empty($actorData['id']) && ($actorData['type'] ?? '') === 'candidate') {
             try {
                 $user = User::find($actorData['id']);
-                if ($user && !empty($user->city)) {
-                    return !empty($user->state) ? "{$user->city}, {$user->state}" : $user->city;
+                if ($user && (!empty($user->area) || !empty($user->city) || !empty($user->state))) {
+                    return collect([$user->area, $user->city, $user->state])->filter()->implode(', ');
                 }
             } catch (\Throwable $e) {}
+        }
+        if (!empty($actorData['city'])) {
+            return !empty($actorData['state']) ? "{$actorData['city']}, {$actorData['state']}" : $actorData['city'];
         }
 
         // 5. Localhost / Private IP fallback

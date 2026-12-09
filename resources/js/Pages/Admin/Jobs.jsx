@@ -28,6 +28,9 @@ import {
   Loader2,
   ExternalLink,
   Trash2,
+  Lock,
+  Unlock,
+  ClipboardList,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import axios from "axios";
@@ -54,7 +57,7 @@ function StatusBadge({ status }) {
 
 /* ── Assign Team Member Modal ── */
 function AssignTMModal({ job, teamMembers = [], onAssign, onClose, processing }) {
-  const currentAssignedKey = job?.assigned_team_member_uuid || job?.assigned_team_member_id ? String(job?.assigned_team_member_uuid || job?.assigned_team_member_id) : "";
+  const currentAssignedKey = job?.assigned_team_member_uuid ? String(job.assigned_team_member_uuid) : "";
   const [selected, setSelected] = useState(currentAssignedKey);
   const activeMembers = teamMembers.filter((m) => m.role === "team_member" || m.role === "admin");
   const isReassign = Boolean(job?.assigned_team_member_name);
@@ -158,22 +161,86 @@ function AssignTMModal({ job, teamMembers = [], onAssign, onClose, processing })
   );
 }
 
+const CONTACT_RESPONSE_OPTIONS = [
+  { value: "pending", label: "Pending Response", cls: "bg-slate-100 text-slate-700 border-slate-200" },
+  { value: "interested", label: "Interested ✅", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  { value: "call_back", label: "Call Back 🔄", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+  { value: "not_picked", label: "Not Picked (RNR)", cls: "bg-orange-50 text-orange-700 border-orange-200" },
+  { value: "not_interested", label: "Not Interested ❌", cls: "bg-rose-50 text-rose-700 border-rose-200" },
+  { value: "switched_off", label: "Switched Off / Busy", cls: "bg-gray-100 text-gray-700 border-gray-200" },
+  { value: "wrong_number", label: "Wrong Number", cls: "bg-red-50 text-red-700 border-red-200" },
+  { value: "scheduled", label: "Interview Scheduled 📅", cls: "bg-blue-50 text-blue-700 border-blue-200" },
+];
+
 /* ── 15 KM Nearby Candidate Database Section (Inline & Modal Table View) ── */
-function NearbyDatabaseSection({ job, onClose, isInline = false }) {
+function NearbyDatabaseSection({ job, onClose, isInline = false, initialTab = "nearby" }) {
+  const [dbTab, setDbTab] = useState(initialTab); // "nearby" | "contacted"
   const [radius, setRadius] = useState(15);
   const [platform, setPlatform] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [responseFilter, setResponseFilter] = useState("all");
   const [candidates, setCandidates] = useState([]);
+  const [contactedList, setContactedList] = useState([]);
+  const [contactedStats, setContactedStats] = useState({
+    total: job?.contacted_candidates_count || 0,
+    pending: 0,
+    interested: 0,
+    call_back: 0,
+    not_picked: 0,
+    not_interested: 0,
+    scheduled: 0,
+  });
   const [jobInfo, setJobInfo] = useState(job);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [unlockingId, setUnlockingId] = useState(null);
+  const [savingResponseId, setSavingResponseId] = useState(null);
+  const [savedNoticeId, setSavedNoticeId] = useState(null);
+  const [drafts, setDrafts] = useState({}); // { [candUuid]: { status, remark } }
+  const remarkTimersRef = useRef({});
+  const lastSavedRef = useRef({});
+
+  useEffect(() => {
+    return () => {
+      Object.values(remarkTimersRef.current).forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  useEffect(() => {
+    setDbTab(initialTab || "nearby");
+  }, [initialTab, job?.uuid]);
+
+  const syncDraftsFromLists = (nearbyArr, contactedArr) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      (nearbyArr || []).forEach((c) => {
+        const key = c.uuid || c.id;
+        if (c.contact_record) {
+          const recStatus = c.contact_record.response_status || "pending";
+          const recRemark = c.contact_record.response_remark || "";
+          lastSavedRef.current[key] = { status: recStatus, remark: recRemark };
+          if (!next[key]) next[key] = { status: recStatus, remark: recRemark };
+        }
+      });
+      (contactedArr || []).forEach((r) => {
+        const key = r.candidate_uuid;
+        if (key) {
+          const recStatus = r.response_status || "pending";
+          const recRemark = r.response_remark || "";
+          lastSavedRef.current[key] = { status: recStatus, remark: recRemark };
+          if (!next[key]) next[key] = { status: recStatus, remark: recRemark };
+        }
+      });
+      return next;
+    });
+  };
 
   const fetchNearby = async (selectedRadius, selectedPlatform) => {
     setLoading(true);
     setError(null);
     try {
       const res = await axios.get(
-        route("admin.jobs.nearby-candidates", job.uuid || job.id),
+        route("admin.jobs.nearby-candidates", job.uuid),
         {
           params: {
             radius: selectedRadius,
@@ -182,7 +249,12 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
         }
       );
       if (res.data?.success) {
-        setCandidates(res.data.candidates || []);
+        const cList = res.data.candidates || [];
+        const pList = res.data.contacted_list || [];
+        setCandidates(cList);
+        setContactedList(pList);
+        if (res.data.contacted_stats) setContactedStats(res.data.contacted_stats);
+        syncDraftsFromLists(cList, pList);
         if (res.data.job) {
           setJobInfo((prev) => ({ ...prev, ...res.data.job }));
         }
@@ -197,7 +269,129 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
 
   useEffect(() => {
     fetchNearby(radius, platform);
-  }, [radius, platform]);
+  }, [radius, platform, job?.uuid]);
+
+  const buildWaUrl = (name, phone, distText) => {
+    const cleanPhone = (phone || "").replace(/\D+/g, "");
+    const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+    return `https://wa.me/${waPhone}?text=${encodeURIComponent(
+      `Hello ${name || "Candidate"}, we have an opening for '${jobInfo.title || job.title}' at ${jobInfo.company || job.company}${distText ? ` near your location (${distText})` : ""}. Are you interested?`
+    )}`;
+  };
+
+  const handleUnlockAndContact = async (cand, channel) => {
+    const candUuid = cand.uuid || cand.id;
+    setUnlockingId(candUuid);
+    try {
+      const res = await axios.post(route("admin.jobs.unlock-contact", job.uuid), {
+        candidate_uuid: candUuid,
+        channel,
+      });
+      if (res.data?.success) {
+        const unlockedPhone = res.data.phone;
+        const record = res.data.contact_record;
+        setCandidates((prev) =>
+          prev.map((row) =>
+            (row.uuid || row.id) === candUuid
+              ? {
+                  ...row,
+                  is_unlocked: true,
+                  phone: unlockedPhone,
+                  email: res.data.email || row.email,
+                  contact_record: record,
+                }
+              : row
+          )
+        );
+        if (res.data.contacted_list) setContactedList(res.data.contacted_list);
+        if (res.data.contacted_stats) setContactedStats(res.data.contacted_stats);
+        setDrafts((prev) => ({
+          ...prev,
+          [candUuid]: prev[candUuid] || {
+            status: record?.response_status || "pending",
+            remark: record?.response_remark || "",
+          },
+        }));
+
+        if (channel === "whatsapp" && unlockedPhone && unlockedPhone !== "—") {
+          window.open(buildWaUrl(cand.name, unlockedPhone, cand.distance_text), "_blank", "noopener,noreferrer");
+        } else if (channel === "call" && unlockedPhone && unlockedPhone !== "—") {
+          window.location.href = `tel:${unlockedPhone}`;
+        }
+      }
+    } catch (err) {
+      console.error("Failed to unlock candidate contact:", err);
+      alert("Unable to unlock candidate contact for this post. Please try again.");
+    } finally {
+      setUnlockingId(null);
+    }
+  };
+
+  const setDraftValue = (candUuid, field, val) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [candUuid]: {
+        status: prev[candUuid]?.status || "pending",
+        remark: prev[candUuid]?.remark || "",
+        [field]: val,
+      },
+    }));
+  };
+
+  const handleSaveResponse = async (candUuid, overrideStatus = null, overrideRemark = null) => {
+    const current = drafts[candUuid] || { status: "pending", remark: "" };
+    const statusToSave = overrideStatus ?? current.status;
+    const remarkToSave = overrideRemark ?? current.remark ?? "";
+
+    const prevSaved = lastSavedRef.current[candUuid];
+    if (prevSaved && prevSaved.status === statusToSave && (prevSaved.remark || "") === remarkToSave) {
+      return;
+    }
+
+    setSavingResponseId(candUuid);
+    try {
+      const res = await axios.post(route("admin.jobs.contact-response", job.uuid), {
+        candidate_uuid: candUuid,
+        response_status: statusToSave,
+        response_remark: remarkToSave,
+      });
+      if (res.data?.success) {
+        const record = res.data.contact_record;
+        lastSavedRef.current[candUuid] = { status: statusToSave, remark: remarkToSave };
+        setCandidates((prev) =>
+          prev.map((row) =>
+            (row.uuid || row.id) === candUuid ? { ...row, is_unlocked: true, contact_record: record } : row
+          )
+        );
+        if (res.data.contacted_list) setContactedList(res.data.contacted_list);
+        if (res.data.contacted_stats) setContactedStats(res.data.contacted_stats);
+        setSavedNoticeId(candUuid);
+        setTimeout(() => setSavedNoticeId((id) => (id === candUuid ? null : id)), 1500);
+      }
+    } catch (err) {
+      console.error("Failed saving candidate response:", err);
+    } finally {
+      setSavingResponseId(null);
+    }
+  };
+
+  const handleRemarkChange = (candUuid, val, currentStatus) => {
+    setDraftValue(candUuid, "remark", val);
+    if (remarkTimersRef.current[candUuid]) {
+      clearTimeout(remarkTimersRef.current[candUuid]);
+    }
+    remarkTimersRef.current[candUuid] = setTimeout(() => {
+      handleSaveResponse(candUuid, currentStatus, val);
+    }, 650);
+  };
+
+  const flushRemarkSave = (candUuid, currentStatus, currentRemark) => {
+    if (remarkTimersRef.current[candUuid]) {
+      clearTimeout(remarkTimersRef.current[candUuid]);
+      delete remarkTimersRef.current[candUuid];
+    }
+    handleSaveResponse(candUuid, currentStatus, currentRemark);
+  };
 
   const filtered = candidates.filter((c) => {
     if (!searchTerm) return true;
@@ -213,7 +407,47 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
     );
   });
 
+  const filteredContacted = contactedList.filter((r) => {
+    if (responseFilter !== "all" && r.response_status !== responseFilter) return false;
+    if (!searchTerm) return true;
+    const q = searchTerm.toLowerCase();
+    return (
+      (r.candidate_name || "").toLowerCase().includes(q) ||
+      (r.candidate_phone || "").includes(q) ||
+      (r.response_remark || "").toLowerCase().includes(q) ||
+      (r.unlocked_by_name || "").toLowerCase().includes(q)
+    );
+  });
+
   const handleExportExcel = () => {
+    if (dbTab === "contacted") {
+      if (!filteredContacted || filteredContacted.length === 0) {
+        alert("No contacted candidates to export.");
+        return;
+      }
+      const rows = filteredContacted.map((r, idx) => ({
+        "S.No": idx + 1,
+        "Job Title": jobInfo.title || job.title,
+        "Candidate Name": r.candidate_name || "—",
+        "Phone": r.candidate_phone || "—",
+        "City / Area": [r.area, r.city].filter((x) => x && x !== "—").join(", ") || "—",
+        "Unlocked By": r.unlocked_by_name || "Admin",
+        "Unlocked At": r.unlocked_at_label || "—",
+        "Channel": (r.last_channel || "unlock").toUpperCase(),
+        "WhatsApp Clicked": r.whatsapp_clicked_at_label || "No",
+        "Call Clicked": r.call_clicked_at_label || "No",
+        "Candidate Response": r.response_label || r.response_status,
+        "Remark / Notes": r.response_remark || "—",
+        "Response Updated By": r.response_updated_by_name || "—",
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Post_Contacted_List");
+      const safeTitle = (job.title || "Job").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 25);
+      XLSX.writeFile(wb, `${safeTitle}_Contacted_List_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      return;
+    }
+
     if (!filtered || filtered.length === 0) {
       alert("No candidates to export.");
       return;
@@ -222,13 +456,15 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
     const rows = filtered.map((c, idx) => ({
       "S.No": idx + 1,
       "Candidate Name": c.name || "—",
-      "Mobile Number": c.phone || "—",
-      "Email Address": c.email || "—",
+      "Contact Status": c.is_unlocked ? "Unlocked" : "Locked",
+      "Mobile Number": c.is_unlocked ? (c.phone || "—") : (c.masked_phone || "Locked"),
+      "Email Address": c.is_unlocked ? (c.email || "—") : "Locked",
+      "Response Status": c.contact_record?.response_label || (c.is_unlocked ? "Pending Response" : "Not Contacted"),
+      "Response Remark": c.contact_record?.response_remark || "—",
       "City": c.city || "—",
       "Area": c.area || "—",
       "Distance": c.distance !== null ? `${c.distance} km` : "City Match",
       "Platform": c.platform === "both" ? "Both (Web & App)" : (c.platform === "app" ? "App" : "Web"),
-      "Registered Via": (c.registeredFrom || "web").toUpperCase(),
       "Target Job Role": c.jobTitle || "—",
       "Total Experience": c.experience || "—",
       "Key Skills": Array.isArray(c.skills) ? c.skills.join(", ") : "",
@@ -261,9 +497,12 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
                 {candidates.length} Available
               </span>
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                {contactedStats.total || contactedList.length} Unlocked / Contacted
+              </span>
             </div>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              Target Location: <strong className="text-gray-800">{job.location || job.company}</strong> · {job.title}
+              Post: <strong className="text-gray-800">{job.title}</strong> · {job.location || job.company} — Contacts stay locked per post until clicked &amp; unlocked.
             </p>
           </div>
         </div>
@@ -277,87 +516,140 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
         </button>
       </div>
 
-      {/* Toolbar & Filters */}
-      <div className="p-3.5 sm:p-4 border-b border-gray-100 bg-gray-50/70 space-y-2.5">
-        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
-          {/* Search */}
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by candidate name, phone, role, skills..."
-              className="w-full pl-9 pr-3 py-1.5 bg-white border border-gray-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-purple-500"
-            />
-          </div>
-
-          {/* Excel Export Button */}
+      {/* Mode Switch Tabs inside Job Post Database */}
+      <div className="px-4 pt-3 pb-2 bg-white border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
           <button
             type="button"
-            onClick={handleExportExcel}
-            disabled={filtered.length === 0}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 shrink-0"
-            title="Download this radius candidate database to Excel"
+            onClick={() => setDbTab("nearby")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              dbTab === "nearby" ? "bg-white text-purple-700 shadow-xs" : "text-gray-600 hover:text-gray-900"
+            }`}
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Export Excel ({filtered.length})</span>
+            <Database className="w-3.5 h-3.5" />
+            <span>Nearby Candidates ({filtered.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDbTab("contacted")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+              dbTab === "contacted" ? "bg-white text-emerald-700 shadow-xs" : "text-gray-600 hover:text-gray-900"
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>Post Contacted List ({contactedList.length})</span>
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          {/* Radius Options */}
-          <div className="flex items-center gap-1 flex-wrap">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mr-1">Radius:</span>
-            {[
-              { r: 15, label: "15 KM (Exact)" },
-              { r: 25, label: "25 KM" },
-              { r: 50, label: "50 KM" },
-              { r: 100, label: "100 KM" },
-            ].map((item) => (
-              <button
-                type="button"
-                key={item.r}
-                onClick={() => setRadius(item.r)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  radius === item.r
-                    ? "bg-purple-600 text-white shadow-xs"
-                    : "bg-white text-gray-600 border border-gray-200 hover:border-purple-300"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Platform Filter */}
-          <div className="flex items-center gap-1 flex-wrap">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mr-1">Platform:</span>
-            {[
-              { id: "all", label: "All" },
-              { id: "web", label: "🌐 Web" },
-              { id: "app", label: "📱 App" },
-              { id: "both", label: "🔄 Both" },
-            ].map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                onClick={() => setPlatform(item.id)}
-                className={`px-2 py-0.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  platform === item.id
-                    ? "bg-blue-600 text-white shadow-xs"
-                    : "bg-white text-gray-600 border border-gray-200 hover:border-blue-300"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        {/* Excel Export Button */}
+        <button
+          type="button"
+          onClick={handleExportExcel}
+          disabled={dbTab === "nearby" ? filtered.length === 0 : filteredContacted.length === 0}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 shrink-0"
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5" />
+          <span>Export {dbTab === "contacted" ? "Contacted" : "Database"} ({dbTab === "contacted" ? filteredContacted.length : filtered.length})</span>
+        </button>
       </div>
 
-      {/* Content - Candidate List / Table (No Cards!) */}
-      <div className={`overflow-y-auto ${isInline ? "max-h-[460px]" : "flex-1"} p-3 sm:p-4`}>
+      {/* Toolbar & Filters */}
+      <div className="p-3.5 sm:p-4 border-b border-gray-100 bg-gray-50/70 space-y-2.5">
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder={
+              dbTab === "contacted"
+                ? "Search contacted candidate name, phone, response remark..."
+                : "Search by candidate name, phone, role, skills..."
+            }
+            className="w-full pl-9 pr-3 py-1.5 bg-white border border-gray-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-purple-500"
+          />
+        </div>
+
+        {dbTab === "nearby" ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+            {/* Radius Options */}
+            <div className="flex items-center gap-1 flex-wrap">
+              <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mr-1">Radius:</span>
+              {[
+                { r: 15, label: "15 KM (Exact)" },
+                { r: 25, label: "25 KM" },
+                { r: 50, label: "50 KM" },
+                { r: 100, label: "100 KM" },
+              ].map((item) => (
+                <button
+                  type="button"
+                  key={item.r}
+                  onClick={() => setRadius(item.r)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    radius === item.r
+                      ? "bg-purple-600 text-white shadow-xs"
+                      : "bg-white text-gray-600 border border-gray-200 hover:border-purple-300"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Platform Filter */}
+            <div className="flex items-center gap-1 flex-wrap">
+              <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mr-1">Platform:</span>
+              {[
+                { id: "all", label: "All" },
+                { id: "web", label: "🌐 Web" },
+                { id: "app", label: "📱 App" },
+                { id: "both", label: "🔄 Both" },
+              ].map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  onClick={() => setPlatform(item.id)}
+                  className={`px-2 py-0.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    platform === item.id
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "bg-white text-gray-600 border border-gray-200 hover:border-blue-300"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs pt-1">
+            {[
+              { key: "all", label: `All (${contactedStats.total || contactedList.length})` },
+              { key: "interested", label: `Interested (${contactedStats.interested || 0})` },
+              { key: "call_back", label: `Call Back (${contactedStats.call_back || 0})` },
+              { key: "not_picked", label: `Not Picked (${contactedStats.not_picked || 0})` },
+              { key: "not_interested", label: `Not Interested (${contactedStats.not_interested || 0})` },
+              { key: "scheduled", label: `Scheduled (${contactedStats.scheduled || 0})` },
+              { key: "pending", label: `Pending (${contactedStats.pending || 0})` },
+            ].map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                onClick={() => setResponseFilter(pill.key)}
+                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer transition ${
+                  responseFilter === pill.key
+                    ? "bg-emerald-600 text-white shadow-2xs"
+                    : "bg-white text-gray-600 border border-gray-200 hover:bg-gray-100"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Content */}
+      <div className={`overflow-y-auto ${isInline ? "max-h-[480px]" : "flex-1"} p-3 sm:p-4`}>
         {loading ? (
           <div className="py-12 text-center text-gray-400 flex flex-col items-center justify-center gap-2">
             <Loader2 className="w-7 h-7 animate-spin text-purple-600" />
@@ -367,6 +659,121 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
           </div>
         ) : error ? (
           <div className="py-8 text-center text-red-500 text-xs">{error}</div>
+        ) : dbTab === "contacted" ? (
+          filteredContacted.length === 0 ? (
+            <div className="py-12 text-center text-gray-400 bg-white rounded-xl border border-gray-100">
+              <Lock className="w-8 h-8 mx-auto text-gray-300 mb-1.5" />
+              <p className="font-semibold text-gray-700 text-xs">No contacts unlocked for this Job Post yet.</p>
+              <p className="text-[11px] text-gray-400 mt-0.5">
+                Go to "Nearby Candidates" tab and click WhatsApp or Call to unlock &amp; record response.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto bg-white border border-gray-200 rounded-xl">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-emerald-50 border-b border-emerald-200 text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    <th className="py-2.5 px-3">#</th>
+                    <th className="py-2.5 px-3">Candidate &amp; Phone</th>
+                    <th className="py-2.5 px-3">Unlocked By &amp; Time</th>
+                    <th className="py-2.5 px-3">Channel</th>
+                    <th className="py-2.5 px-3">Candidate Response</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {filteredContacted.map((r, idx) => {
+                    const key = r.candidate_uuid;
+                    const draft = drafts[key] || { status: r.response_status || "pending", remark: r.response_remark || "" };
+                    const isSaving = savingResponseId === key;
+                    return (
+                      <tr key={r.uuid} className="hover:bg-emerald-50/20">
+                        <td className="py-2.5 px-3 text-gray-400 font-semibold">{idx + 1}</td>
+                        <td className="py-2.5 px-3">
+                          <p className="font-bold text-gray-900">{r.candidate_name}</p>
+                          <p className="text-[11px] font-mono font-bold text-emerald-700">{r.candidate_phone}</p>
+                          <p className="text-[10px] text-gray-400">{[r.area, r.city].filter((x) => x && x !== "—").join(", ")}</p>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="font-bold text-gray-800 block">{r.unlocked_by_name}</span>
+                          <span className="text-[10px] text-gray-500">{r.unlocked_at_label}</span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <div className="flex flex-col gap-0.5 text-[10px] font-bold">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 uppercase w-fit">
+                              {r.last_channel} ({r.contact_count}x)
+                            </span>
+                            {r.whatsapp_clicked_at_label && <span className="text-green-700">✓ WhatsApp</span>}
+                            {r.call_clicked_at_label && <span className="text-blue-700">✓ Call</span>}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 min-w-[210px]">
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={draft.status}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDraftValue(key, "status", val);
+                                handleSaveResponse(key, val, draft.remark);
+                              }}
+                              className="py-1 pl-2 pr-7 border border-gray-200 rounded-lg text-[11px] leading-normal font-semibold bg-white outline-none focus:ring-1 focus:ring-emerald-500"
+                            >
+                              {CONTACT_RESPONSE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                              ))}
+                            </select>
+                            <div className="relative flex-1 min-w-[110px]">
+                              <input
+                                type="text"
+                                value={draft.remark}
+                                onChange={(e) => handleRemarkChange(key, e.target.value, draft.status)}
+                                onBlur={(e) => flushRemarkSave(key, draft.status, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    flushRemarkSave(key, draft.status, e.currentTarget.value);
+                                  }
+                                }}
+                                placeholder="Remark..."
+                                className="w-full h-7 pl-2 pr-6 border border-gray-200 rounded-lg text-[11px] bg-white outline-none focus:ring-1 focus:ring-emerald-500"
+                              />
+                              {(isSaving || savedNoticeId === key) && (
+                                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-600 pointer-events-none">
+                                  {isSaving ? "…" : "✓"}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {r.candidate_phone && r.candidate_phone !== "—" && (
+                              <>
+                                <a
+                                  href={buildWaUrl(r.candidate_name, r.candidate_phone)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2 py-1 bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                                >
+                                  <MessageCircle className="w-3 h-3" /> WA
+                                </a>
+                                <a
+                                  href={`tel:${r.candidate_phone}`}
+                                  className="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                                >
+                                  <Phone className="w-3 h-3" /> Call
+                                </a>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
         ) : filtered.length === 0 ? (
           <div className="py-12 text-center text-gray-400 bg-white rounded-xl border border-gray-100">
             <Database className="w-8 h-8 mx-auto text-gray-300 mb-1.5" />
@@ -382,24 +789,24 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
                 <tr className="bg-purple-50 border-b border-purple-200 text-[11px] font-bold text-gray-700 uppercase tracking-wider">
                   <th className="py-2.5 px-3">#</th>
                   <th className="py-2.5 px-3">Candidate</th>
-                  <th className="py-2.5 px-3">Distance</th>
-                  <th className="py-2.5 px-3">Location</th>
-                  <th className="py-2.5 px-3">Role & Experience</th>
-                  <th className="py-2.5 px-3">Platform</th>
-                  <th className="py-2.5 px-3">Applied</th>
+                  <th className="py-2.5 px-3">Distance &amp; Location</th>
+                  <th className="py-2.5 px-3">Role &amp; Experience</th>
+                  <th className="py-2.5 px-3">Platform / Applied</th>
                   <th className="py-2.5 px-3 text-right">Direct Contact</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {filtered.map((c, idx) => {
-                  const cleanPhone = (c.phone || "").replace(/\D+/g, "");
-                  const waPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-                  const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(
-                    `Hello ${c.name}, we have an opening for '${job.title}' at ${job.company} near your location (${c.distance_text}). Are you interested?`
-                  )}`;
+                  const candUuid = c.uuid || c.id;
+                  const isUnlocked = Boolean(c.is_unlocked);
+                  const isBusy = unlockingId === candUuid;
+                  const draft = drafts[candUuid] || {
+                    status: c.contact_record?.response_status || "pending",
+                    remark: c.contact_record?.response_remark || "",
+                  };
 
                   return (
-                    <tr key={c.uuid || c.id} className="hover:bg-purple-50/30 transition-colors">
+                    <tr key={candUuid} className={`transition-colors ${isUnlocked ? "bg-emerald-50/20 hover:bg-emerald-50/40" : "hover:bg-purple-50/30"}`}>
                       <td className="py-2.5 px-3 font-semibold text-gray-400">{idx + 1}</td>
                       <td className="py-2.5 px-3">
                         <div className="flex items-center gap-2">
@@ -409,16 +816,23 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
                           <div>
                             <p className="font-bold text-gray-900">{c.name}</p>
                             <p className="text-[11px] text-gray-400">{c.jobTitle || "Job Seeker"}</p>
+                            {isUnlocked ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-0.5">
+                                <Unlock className="w-2.5 h-2.5" /> {c.phone}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded border border-gray-200 mt-0.5">
+                                <Lock className="w-2.5 h-2.5 text-amber-600" /> {c.masked_phone || "Locked"}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                      <td className="py-2.5 px-3">
+                        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 inline-block">
                           📍 {c.distance_text}
                         </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-gray-700">
-                        <span className="whitespace-normal break-words max-w-[170px] block leading-snug">
+                        <span className="whitespace-normal break-words max-w-[170px] block leading-snug text-gray-700 mt-1">
                           {c.area && c.area !== "—" ? `${c.area}, ${c.city}` : c.city}
                         </span>
                       </td>
@@ -430,55 +844,112 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
                           </p>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {c.platform === "both" ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            🔄 Both
-                          </span>
-                        ) : c.platform === "app" ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
-                            📱 App
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                            🌐 Web
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {c.is_applied ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded-full border border-green-200">
-                            <CheckCircle2 className="w-3 h-3 text-green-600" /> Applied
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-gray-400">Not Applied</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1.5">
-                          {cleanPhone && (
-                            <>
-                              <a
-                                href={waUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1 bg-green-50 hover:bg-green-100 text-green-700 rounded-lg text-xs font-semibold transition flex items-center gap-1 border border-green-200"
-                                title="Chat on WhatsApp"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5 text-green-600" />
-                                <span>WhatsApp</span>
-                              </a>
-                              <a
-                                href={`tel:${c.phone}`}
-                                className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold transition flex items-center gap-1 border border-blue-200"
-                                title={`Call ${c.phone}`}
-                              >
-                                <Phone className="w-3.5 h-3.5 text-blue-600" />
-                                <span>Call</span>
-                              </a>
-                            </>
+                      <td className="py-2.5 px-3 whitespace-nowrap space-y-1">
+                        <div>
+                          {c.platform === "both" ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">🔄 Both</span>
+                          ) : c.platform === "app" ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">📱 App</span>
+                          ) : (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">🌐 Web</span>
                           )}
                         </div>
+                        <div>
+                          {c.is_applied ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded-full border border-green-200">
+                              <CheckCircle2 className="w-2.5 h-2.5 text-green-600" /> Applied
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-gray-400">Not Applied</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        {!isUnlocked ? (
+                          <div className="flex items-center justify-end">
+                            {c.has_phone !== false ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleUnlockAndContact(c, "unlock")}
+                                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 border border-amber-300 cursor-pointer"
+                                title="Unlock WhatsApp & Call for this job post"
+                              >
+                                <Lock className="w-3.5 h-3.5 text-amber-600" />
+                                <span>{isBusy ? "Unlocking..." : "Unlock"}</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-gray-400">No Phone</span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex flex-col items-end gap-1">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {c.has_phone !== false ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnlockAndContact(c, "whatsapp")}
+                                    className="px-2.5 py-1 bg-green-50 hover:bg-green-100 text-green-700 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 border border-green-200 cursor-pointer"
+                                    title={`Chat with ${c.name} on WhatsApp (${c.phone})`}
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 text-green-600" />
+                                    <span>WhatsApp</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnlockAndContact(c, "call")}
+                                    className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold transition inline-flex items-center gap-1 border border-blue-200 cursor-pointer"
+                                    title={`Call ${c.phone}`}
+                                  >
+                                    <Phone className="w-3.5 h-3.5 text-blue-600" />
+                                    <span>Call</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[11px] text-gray-400">No Phone</span>
+                              )}
+                            </div>
+
+                            {/* Compact auto-save response & remark */}
+                            <div className="flex items-center gap-1 w-[235px]">
+                              <select
+                                value={draft.status}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setDraftValue(candUuid, "status", val);
+                                  handleSaveResponse(candUuid, val, draft.remark);
+                                }}
+                                className="py-1 pl-2 pr-6 border border-gray-200 rounded-md text-[11px] leading-tight font-semibold bg-white outline-none max-w-[125px]"
+                              >
+                                {CONTACT_RESPONSE_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                              </select>
+                              <div className="relative flex-1 min-w-0">
+                                <input
+                                  type="text"
+                                  value={draft.remark}
+                                  onChange={(e) => handleRemarkChange(candUuid, e.target.value, draft.status)}
+                                  onBlur={(e) => flushRemarkSave(candUuid, draft.status, e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      flushRemarkSave(candUuid, draft.status, e.currentTarget.value);
+                                    }
+                                  }}
+                                  placeholder="Note..."
+                                  className="w-full h-6 pl-1.5 pr-4 border border-gray-200 rounded-md text-[10px] bg-white outline-none focus:ring-1 focus:ring-emerald-500"
+                                />
+                                {(savingResponseId === candUuid || savedNoticeId === candUuid) && (
+                                  <span className="absolute right-1 top-1/2 -translate-y-1/2 text-[9px] font-bold text-emerald-600 pointer-events-none">
+                                    {savingResponseId === candUuid ? "…" : "✓"}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -492,7 +963,11 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
       {/* Footer */}
       <div className="px-4 sm:px-6 py-2.5 border-t border-purple-100 bg-purple-50/30 flex items-center justify-between rounded-b-2xl">
         <p className="text-[11px] text-gray-500">
-          Showing <strong>{filtered.length}</strong> matching candidates within {radius} KM radius
+          {dbTab === "nearby" ? (
+            <>Showing <strong>{filtered.length}</strong> candidates within {radius} KM · <strong>{contactedStats.total || contactedList.length}</strong> unlocked for this post</>
+          ) : (
+            <>Showing <strong>{filteredContacted.length}</strong> unlocked/contacted records for <strong>{jobInfo.title || job.title}</strong></>
+          )}
         </p>
         <button
           type="button"
@@ -515,19 +990,19 @@ function NearbyDatabaseSection({ job, onClose, isInline = false }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-3 sm:px-4 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl w-full max-w-5xl shadow-2xl border border-gray-100 max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white rounded-2xl w-full max-w-6xl shadow-2xl border border-gray-100 max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {bodyContent}
       </div>
     </div>
   );
 }
 
-function NearbyDatabaseInline({ job, onClose }) {
-  return <NearbyDatabaseSection job={job} onClose={onClose} isInline={true} />;
+function NearbyDatabaseInline({ job, onClose, initialTab = "nearby" }) {
+  return <NearbyDatabaseSection job={job} onClose={onClose} isInline={true} initialTab={initialTab} />;
 }
 
-function NearbyDatabaseModal({ job, onClose }) {
-  return <NearbyDatabaseSection job={job} onClose={onClose} isInline={false} />;
+function NearbyDatabaseModal({ job, onClose, initialTab = "nearby" }) {
+  return <NearbyDatabaseSection job={job} onClose={onClose} isInline={false} initialTab={initialTab} />;
 }
 
 export default function Jobs({
@@ -546,7 +1021,46 @@ export default function Jobs({
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedJob, setSelectedJob] = useState(null);
   const detailContentRef = useRef(null);
+  const { url: currentPageUrl } = usePage();
+  const lastDeepLinkRef = useRef("");
+
+  // Auto-open the exact job from notification deep link (?job=uuid)
+  useEffect(() => {
+    if (typeof window === "undefined" || !Array.isArray(jobs) || jobs.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("job");
+    const linkKey = `${currentPageUrl}::${window.location.search}`;
+    if (targetId && lastDeepLinkRef.current !== linkKey) {
+      const matched = jobs.find(
+        (j) => j.uuid === targetId || String(j.id) === String(targetId)
+      );
+      if (matched) {
+        lastDeepLinkRef.current = linkKey;
+        setStatusFilter("all");
+        setSelectedJob(matched);
+      }
+    }
+  }, [currentPageUrl, jobs]);
+
+  // Immediate reload on incoming Admin notifications
+  useEffect(() => {
+    const onLiveSync = (e) => {
+      const detail = e?.detail;
+      if (!detail || detail.scope !== "admin") return;
+      if (Array.isArray(detail.notifications) && detail.notifications.length > 0) {
+        if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+        router.reload({
+          only: ["jobs"],
+          preserveScroll: true,
+          preserveState: true,
+        });
+      }
+    };
+    window.addEventListener("ats:live-sync", onLiveSync);
+    return () => window.removeEventListener("ats:live-sync", onLiveSync);
+  }, []);
   const [databaseModalJob, setDatabaseModalJob] = useState(null);
+  const [databaseModalTab, setDatabaseModalTab] = useState("nearby");
   const [expandedDbJobUuid, setExpandedDbJobUuid] = useState(null);
   const [remarkModal, setRemarkModal] = useState(null);
   const [remark, setRemark] = useState("");
@@ -555,9 +1069,8 @@ export default function Jobs({
 
   const isJobAssignedToCurrent = (job) => {
     if (!job || !admin) return false;
-    return (
-      (job.assigned_team_member_id && String(job.assigned_team_member_id) === String(admin.id)) ||
-      (admin.uuid && job.assigned_team_member_uuid && String(job.assigned_team_member_uuid) === String(admin.uuid))
+    return Boolean(
+      admin.uuid && job.assigned_team_member_uuid && String(job.assigned_team_member_uuid) === String(admin.uuid)
     );
   };
   const isAssignedToCurrent = selectedJob && isJobAssignedToCurrent(selectedJob);
@@ -684,7 +1197,7 @@ export default function Jobs({
 
   return (
     <>
-      <Head title="Job Posts & Moderation - ATS Admin" />
+      <Head title="Job Posts & Moderation - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-32">
         {flash?.success && (
@@ -749,7 +1262,11 @@ export default function Jobs({
         {databaseModalJob && (
           <NearbyDatabaseModal
             job={databaseModalJob}
-            onClose={() => setDatabaseModalJob(null)}
+            initialTab={databaseModalTab}
+            onClose={() => {
+              setDatabaseModalJob(null);
+              setDatabaseModalTab("nearby");
+            }}
           />
         )}
 
@@ -890,7 +1407,7 @@ export default function Jobs({
                         <span className="whitespace-normal break-words max-w-[200px]">{job.location}</span>
                       </span>
                       <Link
-                        href={route("admin.applications.index", { job_id: job.id })}
+                        href={route("admin.applications.index", { job_id: job.uuid })}
                         onClick={(e) => e.stopPropagation()}
                         className="flex items-center gap-1 text-blue-600 hover:text-blue-800 hover:underline font-semibold whitespace-nowrap"
                         title="Click to view applicants"
@@ -988,32 +1505,50 @@ export default function Jobs({
                   </div>
 
                   {/* Database Button at the Bottom of Post with Total Count */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setExpandedDbJobUuid((prev) => (prev === job.uuid ? null : job.uuid));
-                    }}
-                    className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl font-bold cursor-pointer transition shadow-2xs ${
-                      expandedDbJobUuid === job.uuid
-                        ? "bg-purple-600 text-white shadow-sm ring-2 ring-purple-300"
-                        : "bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200"
-                    }`}
-                    title="View candidate database within 15 KM of this job"
-                  >
-                    <Database className={`w-3.5 h-3.5 ${expandedDbJobUuid === job.uuid ? "text-white" : "text-purple-600"}`} />
-                    <span>{expandedDbJobUuid === job.uuid ? "Close Database" : "Database"}</span>
-                    <span
-                      className={`text-[11px] px-2 py-0.2 rounded-full font-extrabold ${
+                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedDbJobUuid((prev) => (prev === job.uuid ? null : job.uuid));
+                      }}
+                      className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl font-bold cursor-pointer transition shadow-2xs ${
                         expandedDbJobUuid === job.uuid
-                          ? "bg-white text-purple-700"
-                          : "bg-purple-600 text-white"
+                          ? "bg-purple-600 text-white shadow-sm ring-2 ring-purple-300"
+                          : "bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200"
                       }`}
-                      title="Total candidates in 15 KM radius"
+                      title="View candidate database within 15 KM of this job"
                     >
-                      {job.nearby_candidates_count ?? 0}
-                    </span>
-                  </button>
+                      <Database className={`w-3.5 h-3.5 ${expandedDbJobUuid === job.uuid ? "text-white" : "text-purple-600"}`} />
+                      <span>{expandedDbJobUuid === job.uuid ? "Close Database" : "Database"}</span>
+                      <span
+                        className={`text-[11px] px-2 py-0.2 rounded-full font-extrabold ${
+                          expandedDbJobUuid === job.uuid
+                            ? "bg-white text-purple-700"
+                            : "bg-purple-600 text-white"
+                        }`}
+                        title="Total candidates in 15 KM radius"
+                      >
+                        {job.nearby_candidates_count ?? 0}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDatabaseModalTab("contacted");
+                        setDatabaseModalJob(job);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl font-bold cursor-pointer transition shadow-2xs bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200"
+                      title="View unlocked & contacted candidates list with saved responses for this post"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Contacted</span>
+                      <span className="text-[11px] px-2 py-0.2 rounded-full font-extrabold bg-emerald-600 text-white">
+                        {job.contacted_candidates_count ?? 0}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* 15 KM Candidate Database (Inline at bottom of post) */}
@@ -1053,7 +1588,10 @@ export default function Jobs({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setDatabaseModalJob(selectedJob)}
+                    onClick={() => {
+                      setDatabaseModalTab("nearby");
+                      setDatabaseModalJob(selectedJob);
+                    }}
                     className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-xl bg-purple-500/20 text-purple-200 hover:bg-purple-500/30 border border-purple-400/30 font-bold cursor-pointer transition shadow-2xs"
                     title="View candidate database within 15 KM of this job"
                   >
@@ -1061,6 +1599,21 @@ export default function Jobs({
                     <span className="hidden sm:inline">Database</span>
                     <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-purple-500 text-white font-extrabold">
                       {selectedJob.nearby_candidates_count ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDatabaseModalTab("contacted");
+                      setDatabaseModalJob(selectedJob);
+                    }}
+                    className="flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 border border-emerald-400/30 font-bold cursor-pointer transition shadow-2xs"
+                    title="View unlocked & contacted candidates list for this post"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5 text-emerald-300" />
+                    <span className="hidden sm:inline">Contacted</span>
+                    <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-emerald-500 text-white font-extrabold">
+                      {selectedJob.contacted_candidates_count ?? 0}
                     </span>
                   </button>
                   <button
@@ -1145,7 +1698,7 @@ export default function Jobs({
                           <div className="flex items-center gap-2">
                             <p className="font-semibold text-gray-900">{r.val || 0}</p>
                             <Link
-                              href={route("admin.applications.index", { job_id: selectedJob.id })}
+                              href={route("admin.applications.index", { job_id: selectedJob.uuid })}
                               className="text-[11px] px-2 py-0.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-md font-semibold inline-flex items-center gap-1 transition"
                               title="View all applications for this job"
                             >
@@ -1405,7 +1958,10 @@ export default function Jobs({
                 <div className="p-4 border-t border-gray-100 flex flex-wrap gap-2 shrink-0 bg-gray-50/90 backdrop-blur-xs z-10">
                   <button
                     type="button"
-                    onClick={() => setDatabaseModalJob(selectedJob)}
+                    onClick={() => {
+                      setDatabaseModalTab("nearby");
+                      setDatabaseModalJob(selectedJob);
+                    }}
                     className="flex items-center justify-center gap-2 py-2.5 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-sm font-bold cursor-pointer transition shadow-xs"
                     title="View candidate database within 15 KM of this job"
                   >
@@ -1413,6 +1969,21 @@ export default function Jobs({
                     <span>Candidate Database (15 KM)</span>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-white text-purple-700 font-extrabold shadow-2xs">
                       {selectedJob.nearby_candidates_count ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDatabaseModalTab("contacted");
+                      setDatabaseModalJob(selectedJob);
+                    }}
+                    className="flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold cursor-pointer transition shadow-xs"
+                    title="View unlocked & contacted candidates list for this post"
+                  >
+                    <ClipboardList className="w-4 h-4" />
+                    <span>Post Contacted List</span>
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-white text-emerald-700 font-extrabold shadow-2xs">
+                      {selectedJob.contacted_candidates_count ?? 0}
                     </span>
                   </button>
 
@@ -1478,7 +2049,7 @@ export default function Jobs({
                           type="button"
                           onClick={() => {
                             if (window.confirm("Are you sure you want to delete/close this job post? Applied candidates will see 'Job Closed' and all application history will be preserved.")) {
-                              router.delete(route("jobs.destroy", selectedJob.uuid));
+                              router.delete(route("admin.jobs.destroy", selectedJob.uuid));
                             }
                           }}
                           className="flex items-center gap-1.5 py-2.5 px-3.5 border-2 border-red-300 text-red-600 rounded-xl text-sm font-bold hover:bg-red-50 cursor-pointer transition"

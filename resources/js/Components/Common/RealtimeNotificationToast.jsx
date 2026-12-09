@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from "react";
-import { usePage } from "@inertiajs/react";
-import { Bell, X, ExternalLink, CheckCircle2, Calendar, FileText, Briefcase, Info } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { usePage, router } from "@inertiajs/react";
+import { Bell, X, ExternalLink, CheckCircle2, Calendar, FileText, Briefcase } from "lucide-react";
 
 /**
- * Plays a pleasant WhatsApp / iOS style notification chime using Web Audio API.
+ * Plays a pleasant notification chime using Web Audio API.
  */
 function playLiveChime() {
   try {
@@ -22,12 +22,11 @@ function playLiveChime() {
     osc1.type = "sine";
     osc2.type = "sine";
 
-    // Pleasant dual chime
-    osc1.frequency.setValueAtTime(659.25, now); // E5
-    osc1.frequency.exponentialRampToValueAtTime(880, now + 0.08); // A5
+    osc1.frequency.setValueAtTime(659.25, now);
+    osc1.frequency.exponentialRampToValueAtTime(880, now + 0.08);
 
-    osc2.frequency.setValueAtTime(783.99, now); // G5
-    osc2.frequency.exponentialRampToValueAtTime(1046.5, now + 0.08); // C6
+    osc2.frequency.setValueAtTime(783.99, now);
+    osc2.frequency.exponentialRampToValueAtTime(1046.5, now + 0.08);
 
     gain.gain.setValueAtTime(0.2, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
@@ -41,21 +40,18 @@ function playLiveChime() {
     osc1.stop(now + 0.45);
     osc2.stop(now + 0.45);
   } catch (e) {
-    // Autoplay restrictions or unsupported audio
+    // Ignore autoplay blocks
   }
 }
 
-/**
- * Returns icon and color styling based on notification type.
- */
 function getTypeConfig(type) {
   const t = (type || "").toLowerCase();
-  if (t.includes("offer") || t.includes("hired")) {
+  if (t.includes("offer") || t.includes("hired") || t.includes("approved")) {
     return {
       icon: CheckCircle2,
       badgeColor: "bg-emerald-500",
       accentBg: "bg-emerald-50 text-emerald-700 border-emerald-200",
-      tag: "Job Offer",
+      tag: t.includes("offer") ? "Offer Letter" : "Approved",
     };
   }
   if (t.includes("interview")) {
@@ -64,6 +60,14 @@ function getTypeConfig(type) {
       badgeColor: "bg-purple-500",
       accentBg: "bg-purple-50 text-purple-700 border-purple-200",
       tag: "Interview",
+    };
+  }
+  if (t.includes("document")) {
+    return {
+      icon: FileText,
+      badgeColor: "bg-amber-500",
+      accentBg: "bg-amber-50 text-amber-700 border-amber-200",
+      tag: "Documents",
     };
   }
   if (t.includes("application") || t.includes("applied")) {
@@ -79,7 +83,7 @@ function getTypeConfig(type) {
       icon: Briefcase,
       badgeColor: "bg-indigo-500",
       accentBg: "bg-indigo-50 text-indigo-700 border-indigo-200",
-      tag: "New Opening",
+      tag: "Job Update",
     };
   }
   return {
@@ -90,64 +94,207 @@ function getTypeConfig(type) {
   };
 }
 
-export default function RealtimeNotificationToast() {
-  const { props } = usePage();
-  const user = props?.auth?.user || props?.auth?.admin || props?.auth?.member;
-
-  // Don't poll or render toasts for unauthenticated guest visitors
-  if (!user) {
-    return null;
+function navigateToNotificationUrl(rawUrl) {
+  if (!rawUrl || typeof window === "undefined") return;
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    if (parsed.origin === window.location.origin) {
+      const relative = parsed.pathname + parsed.search + parsed.hash;
+      router.visit(relative);
+    } else {
+      window.open(rawUrl, "_blank", "noopener,noreferrer");
+    }
+  } catch (e) {
+    router.visit(rawUrl);
   }
+}
+
+export default function RealtimeNotificationToast({ scope: explicitScope = null }) {
+  const { props } = usePage();
+  const isAdminPath =
+    typeof window !== "undefined" && window.location.pathname.startsWith("/admin");
+
+  const resolvedScope =
+    explicitScope ||
+    (isAdminPath
+      ? props?.auth?.admin
+        ? "admin"
+        : null
+      : props?.auth?.user
+      ? "candidate"
+      : props?.auth?.admin
+      ? "admin"
+      : null);
+
+  const activeUser =
+    resolvedScope === "admin"
+      ? props?.auth?.admin
+      : resolvedScope === "candidate"
+      ? props?.auth?.user
+      : null;
 
   const [activeToasts, setActiveToasts] = useState([]);
   const seenIdsRef = useRef(new Set());
   const lastSyncTimeRef = useRef(null);
+  const swRegRef = useRef(null);
 
-  // Auto request browser desktop notification permission gently
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission === "default") {
-        const handleFirstInteraction = () => {
-          Notification.requestPermission().catch(() => {});
-          window.removeEventListener("click", handleFirstInteraction);
-        };
-        window.addEventListener("click", handleFirstInteraction, { once: true });
+  const markReadRequest = useCallback(
+    (id) => {
+      if (!id || !resolvedScope) return;
+      try {
+        fetch(`/notifications/mark-read/${encodeURIComponent(id)}?scope=${resolvedScope}`, {
+          method: "POST",
+          headers: {
+            "X-Requested-With": "XMLHttpRequest",
+            "X-CSRF-TOKEN":
+              document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "",
+          },
+        }).catch(() => {});
+      } catch (e) {}
+    },
+    [resolvedScope]
+  );
+
+  const dismissToast = useCallback(
+    (id, shouldMarkRead = true) => {
+      setActiveToasts((prev) => prev.filter((item) => item.id !== id));
+      if (shouldMarkRead) {
+        markReadRequest(id);
       }
-    }
-  }, []);
+    },
+    [markReadRequest]
+  );
 
-  const dismissToast = (id) => {
-    setActiveToasts((prev) => prev.filter((item) => item.id !== id));
-    // Optional: mark as read on backend
-    try {
-      fetch(`/notifications/mark-read/${id}`, {
-        method: "POST",
-        headers: {
-          "X-Requested-With": "XMLHttpRequest",
-          "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "",
-        },
-      }).catch(() => {});
-    } catch (e) {}
-  };
+  const openNotification = useCallback(
+    (item) => {
+      if (!item) return;
+      dismissToast(item.id, true);
+      if (item.action_url) {
+        navigateToNotificationUrl(item.action_url);
+      }
+    },
+    [dismissToast]
+  );
 
-  // Polling loop for authenticated users: wait 15s after load, then poll every 30s only when tab is visible
+  // Register lightweight native Service Worker for cross-tab Chrome notification click handling
   useEffect(() => {
-    let isMounted = true;
+    if (!activeUser || typeof window === "undefined") return;
 
-    const pollLiveNotifications = async () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker
+        .register("/ats-sw.js")
+        .then((reg) => {
+          swRegRef.current = reg;
+        })
+        .catch(() => {});
+
+      const onSwMessage = (event) => {
+        if (event?.data?.type === "ATS_NAVIGATE" && event?.data?.url) {
+          if (event.data.id) {
+            markReadRequest(event.data.id);
+          }
+          navigateToNotificationUrl(event.data.url);
+        }
+      };
+
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+      return () => {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      };
+    }
+  }, [Boolean(activeUser), markReadRequest]);
+
+  // Request Chrome desktop notification permission gently on first click
+  useEffect(() => {
+    if (!activeUser || typeof window === "undefined" || !("Notification" in window)) return;
+    if (Notification.permission === "default") {
+      const handleFirstInteraction = () => {
+        Notification.requestPermission().catch(() => {});
+        window.removeEventListener("click", handleFirstInteraction);
+      };
+      window.addEventListener("click", handleFirstInteraction, { once: true });
+      return () => window.removeEventListener("click", handleFirstInteraction);
+    }
+  }, [Boolean(activeUser)]);
+
+  // Real-time polling across ALL Chrome tabs (including background tabs)
+  useEffect(() => {
+    if (!activeUser || !resolvedScope) return;
+    let isMounted = true;
+    let channel = null;
+
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        channel = new BroadcastChannel(`ats_live_sync_${resolvedScope}`);
+        channel.onmessage = (event) => {
+          if (!isMounted || !event?.data) return;
+          window.dispatchEvent(
+            new CustomEvent("ats:live-sync", {
+              detail: { ...event.data, scope: resolvedScope },
+            })
+          );
+        };
+      } catch (e) {}
+    }
+
+    const showDesktopNotification = async (item) => {
+      if (
+        typeof window === "undefined" ||
+        !("Notification" in window) ||
+        Notification.permission !== "granted"
+      ) {
         return;
       }
 
+      const dedupeKey = `ats_os_notif_${resolvedScope}_${item.id}`;
+      try {
+        if (localStorage.getItem(dedupeKey)) return;
+        localStorage.setItem(dedupeKey, String(Date.now()));
+      } catch (e) {}
+
+      const targetUrl = item.action_url || (resolvedScope === "admin" ? "/admin/notifications" : "/notifications");
+      const options = {
+        body: item.body || "",
+        icon: "/favicon.ico",
+        tag: `ats-${resolvedScope}-${item.id}`,
+        renotify: true,
+        data: { url: targetUrl, id: item.id },
+      };
+
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg = swRegRef.current || (await navigator.serviceWorker.ready.catch(() => null));
+          if (reg && typeof reg.showNotification === "function") {
+            await reg.showNotification(item.title, options);
+            return;
+          }
+        }
+      } catch (e) {}
+
+      try {
+        const nativeNotif = new Notification(item.title, options);
+        nativeNotif.onclick = (e) => {
+          e.preventDefault();
+          try {
+            window.focus();
+          } catch {}
+          nativeNotif.close();
+          openNotification({ ...item, action_url: targetUrl });
+        };
+      } catch (e) {}
+    };
+
+    const pollLiveNotifications = async () => {
       try {
         const params = new URLSearchParams();
+        params.set("scope", resolvedScope);
         if (lastSyncTimeRef.current) {
-          params.append("since", lastSyncTimeRef.current);
+          params.set("since", lastSyncTimeRef.current);
         }
 
         const res = await fetch(`/notifications/live-sync?${params.toString()}`, {
           headers: {
-            "Accept": "application/json",
+            Accept: "application/json",
             "X-Requested-With": "XMLHttpRequest",
           },
         });
@@ -160,53 +307,67 @@ export default function RealtimeNotificationToast() {
           lastSyncTimeRef.current = data.server_time;
         }
 
+        // Broadcast updated unread count + recent list to bell dropdowns and open pages
+        window.dispatchEvent(
+          new CustomEvent("ats:live-sync", {
+            detail: { ...data, scope: resolvedScope },
+          })
+        );
+        if (channel) {
+          try {
+            channel.postMessage(data);
+          } catch (e) {}
+        }
+
         const newItems = (data.notifications || []).filter(
           (item) => !seenIdsRef.current.has(item.id)
         );
 
         if (newItems.length > 0) {
-          // Play live chime
           playLiveChime();
 
           newItems.forEach((item) => {
             seenIdsRef.current.add(item.id);
 
-            // Desktop push if backgrounded
-            if (
-              typeof window !== "undefined" &&
-              "Notification" in window &&
-              Notification.permission === "granted" &&
-              document.hidden
-            ) {
-              try {
-                new Notification(item.title, {
-                  body: item.body,
-                  icon: "/favicon.ico",
-                });
-              } catch (e) {}
+            // Always show desktop Chrome OS notification when tab is hidden or unfocused so ANY open Chrome tab gets it immediately
+            if (typeof document !== "undefined" && (document.hidden || !document.hasFocus())) {
+              showDesktopNotification(item);
             }
           });
 
-          // Add to active floating toasts (limit to last 3 simultaneously)
           setActiveToasts((prev) => [...newItems, ...prev].slice(0, 3));
         }
       } catch (err) {
-        // Silent fail on network blip
+        // Ignore transient network errors
       }
     };
 
-    // Initial check delayed by 15s so it never impacts LCP or initial page load, then every 30s
-    const initialTimer = setTimeout(pollLiveNotifications, 15000);
-    const interval = setInterval(pollLiveNotifications, 30000);
+    const initialTimer = setTimeout(pollLiveNotifications, 1200);
+    const interval = setInterval(pollLiveNotifications, 4500);
+
+    const handleWakeup = () => {
+      if (document.visibilityState === "visible") {
+        pollLiveNotifications();
+      }
+    };
+    window.addEventListener("focus", handleWakeup);
+    document.addEventListener("visibilitychange", handleWakeup);
 
     return () => {
       isMounted = false;
       clearTimeout(initialTimer);
       clearInterval(interval);
+      window.removeEventListener("focus", handleWakeup);
+      document.removeEventListener("visibilitychange", handleWakeup);
+      if (channel) {
+        try {
+          channel.close();
+        } catch (e) {}
+      }
     };
-  }, []);
+  }, [Boolean(activeUser), resolvedScope, openNotification]);
 
-  if (activeToasts.length === 0) return null;
+  if (!activeUser || activeToasts.length === 0) return null;
 
   return (
     <div
@@ -214,41 +375,53 @@ export default function RealtimeNotificationToast() {
       className="fixed top-4 right-4 z-[9999] flex flex-col gap-2.5 max-w-sm sm:max-w-md w-full pointer-events-none px-3 sm:px-0"
     >
       {activeToasts.map((toast) => (
-        <ToastItem key={toast.id} toast={toast} onDismiss={() => dismissToast(toast.id)} />
+        <ToastItem
+          key={toast.id}
+          toast={toast}
+          onOpen={() => openNotification(toast)}
+          onDismiss={() => dismissToast(toast.id, false)}
+        />
       ))}
     </div>
   );
 }
 
-function ToastItem({ toast, onDismiss }) {
+function ToastItem({ toast, onOpen, onDismiss }) {
   const cfg = getTypeConfig(toast.type);
   const Icon = cfg.icon;
 
-  // Auto-dismiss after 5 seconds
   useEffect(() => {
     const timer = setTimeout(() => {
       onDismiss();
-    }, 5000);
+    }, 8000);
     return () => clearTimeout(timer);
-  }, [toast.id]);
+  }, [toast.id, onDismiss]);
 
   return (
-    <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-gray-200/80 p-3.5 relative overflow-hidden transition-all duration-300 ease-out animate-slide-in hover:shadow-emerald-500/10 hover:border-gray-300">
-      {/* 5-second progress bar animation */}
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className="pointer-events-auto cursor-pointer bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-gray-200/80 p-3.5 relative overflow-hidden transition-all duration-300 ease-out hover:shadow-blue-500/15 hover:border-blue-300"
+    >
+      {/* 8-second progress bar animation */}
       <div className="absolute top-0 left-0 right-0 h-1 bg-gray-100 overflow-hidden">
         <div
-          className={`h-full ${cfg.badgeColor} transition-all duration-[5000ms] ease-linear w-full`}
-          style={{ animation: "toast-progress 5s linear forwards" }}
+          className={`h-full ${cfg.badgeColor} transition-all duration-[8000ms] ease-linear w-full`}
         />
       </div>
 
       <div className="flex items-start gap-3 mt-1">
-        {/* Leading Icon */}
         <div className={`w-9 h-9 rounded-xl ${cfg.accentBg} flex items-center justify-center shrink-0 border`}>
           <Icon className="w-4 h-4" />
         </div>
 
-        {/* Content */}
         <div className="flex-1 min-w-0 pr-1">
           <div className="flex items-center justify-between gap-1 mb-0.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
@@ -256,7 +429,10 @@ function ToastItem({ toast, onDismiss }) {
             </span>
             <button
               type="button"
-              onClick={onDismiss}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss();
+              }}
               className="text-gray-400 hover:text-gray-600 p-0.5 rounded cursor-pointer transition"
               title="Dismiss"
             >
@@ -271,17 +447,12 @@ function ToastItem({ toast, onDismiss }) {
             {toast.body}
           </p>
 
-          {/* Action Link */}
           {toast.action_url && (
             <div className="mt-2 flex items-center gap-2">
-              <a
-                href={toast.action_url}
-                onClick={onDismiss}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800 transition"
-              >
-                <span>View Details</span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800 transition">
+                <span>Click to Open</span>
                 <ExternalLink className="w-3 h-3" />
-              </a>
+              </span>
             </div>
           )}
         </div>
@@ -289,4 +460,3 @@ function ToastItem({ toast, onDismiss }) {
     </div>
   );
 }
-

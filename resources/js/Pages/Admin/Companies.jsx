@@ -44,7 +44,6 @@ const COMPANY_SIZES = [
 export default function Companies({ companies = [] }) {
   const { auth, flash } = usePage().props;
   const admin = auth?.admin;
-  const canManage = admin?.role === "super_admin" || admin?.role === "admin";
   const permissions = admin?.permissions || [];
   const can = (permission) => admin?.role === "super_admin" || permissions.includes(permission);
 
@@ -54,20 +53,37 @@ export default function Companies({ companies = [] }) {
   const [selectedCompany, setSelectedCompany] = useState(null);
   const companyDetailContentRef = useRef(null);
 
-  // Auto-scroll detail panel smoothly into view when company is selected so view is 100% visible
+  useEffect(() => {
+    if (selectedCompany) {
+      const updated = companies.find((c) => c.uuid === selectedCompany.uuid);
+      if (updated) setSelectedCompany(updated);
+    }
+  }, [companies]);
+
+  // Auto-scroll split view & center selected company card so both list item and detail view align side-by-side
   useEffect(() => {
     if (selectedCompany && typeof window !== "undefined") {
       if (companyDetailContentRef.current) {
         companyDetailContentRef.current.scrollTop = 0;
       }
       requestAnimationFrame(() => {
-        const el = document.getElementById("admin-company-detail-panel");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        const panel = document.getElementById("admin-company-detail-panel");
+        const split = document.getElementById("admin-companies-split-view");
+        if (window.innerWidth < 1024 && panel) {
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else if (split) {
+          split.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
       });
+      const timer = setTimeout(() => {
+        const cardEl = document.getElementById(`admin-company-card-${selectedCompany.uuid}`);
+        if (cardEl) {
+          cardEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        }
+      }, 90);
+      return () => clearTimeout(timer);
     }
-  }, [selectedCompany?.uuid || selectedCompany?.id]);
+  }, [selectedCompany?.uuid]);
   const [logoType, setLogoType] = useState("initials");
 
   const { data, setData, post, processing, reset, errors, clearErrors, setError } = useForm({
@@ -140,7 +156,6 @@ export default function Companies({ companies = [] }) {
         comp.logo.includes("/") ||
         comp.logo.startsWith("company-logos/"));
     setLogoType(isImg ? "image" : "initials");
-
     setData({
       name: comp.name || "",
       website: comp.website || "",
@@ -306,7 +321,7 @@ export default function Companies({ companies = [] }) {
 
   return (
     <>
-      <Head title="Registered Companies - ATS Admin" />
+      <Head title="Registered Companies - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-32">
         {flash?.success && (
@@ -707,7 +722,7 @@ export default function Companies({ companies = [] }) {
               <Building2 className="w-6 h-6 text-blue-600" /> Registered Companies
             </h1>
             <p className="text-sm text-gray-500 mt-0.5">
-              {companies.length} partner companies · Address & GPS coordinates auto-synced
+              Manage employer profiles, office locations, and verified job placements ({companies.length})
             </p>
           </div>
 
@@ -718,8 +733,8 @@ export default function Companies({ companies = [] }) {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search companies, city, website..."
-                className="pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-xs w-64 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                placeholder="Search company or location..."
+                className="pl-9 pr-4 py-2 border border-gray-200 rounded-xl text-xs w-60 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
               />
             </div>
             {can("create_companies") && (
@@ -735,10 +750,10 @@ export default function Companies({ companies = [] }) {
         </div>
 
         {/* Companies Grid */}
-        <div className="flex flex-col lg:flex-row gap-5 items-start">
+        <div id="admin-companies-split-view" className="flex flex-col-reverse lg:flex-row gap-5 items-start">
           <div
             className={`transition-all duration-300 ease-out ${selectedCompany
-              ? "w-full lg:w-1/2 xl:w-7/12 flex flex-col gap-3 overflow-y-auto h-[calc(100vh-8rem)] max-h-[calc(100vh-8rem)] pr-2 [scrollbar-width:thin]"
+              ? "w-full lg:w-1/2 xl:w-7/12 space-y-3 overflow-y-auto lg:h-[calc(100vh-11.5rem)] lg:max-h-[calc(100vh-11.5rem)] max-h-[65vh] pr-2 [scrollbar-width:thin]"
               : "w-full flex-1 flex flex-wrap gap-4"
               }`}
           >
@@ -755,6 +770,7 @@ export default function Companies({ companies = [] }) {
               return (
                 <div
                   key={company.uuid}
+                  id={`admin-company-card-${company.uuid}`}
                   onClick={() => setSelectedCompany(company)}
                   className={`bg-white border rounded-2xl p-4 sm:p-5 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between overflow-hidden break-words min-w-0 ${selectedCompany
                     ? "w-full ring-1 ring-blue-100"
@@ -897,7 +913,7 @@ export default function Companies({ companies = [] }) {
                 selectedCompany && (
                   <div
                     id="admin-company-detail-panel"
-                    className="w-full lg:w-1/2 xl:w-5/12 bg-white border-2 border-blue-400/80 rounded-3xl overflow-hidden flex flex-col h-[calc(100vh-8rem)] max-h-[calc(100vh-8rem)] lg:sticky lg:top-3 shadow-2xl shadow-blue-950/20 shrink-0 z-20 relative"
+                    className="w-full lg:w-1/2 xl:w-5/12 bg-white border-2 border-blue-400/80 rounded-3xl overflow-hidden flex flex-col lg:h-[calc(100vh-11.5rem)] lg:max-h-[calc(100vh-11.5rem)] max-h-[75vh] lg:sticky lg:top-3 shadow-2xl shadow-blue-950/20 shrink-0 z-20 relative"
                   >
                     {/* Distinct High-Contrast Inspection Header */}
                     <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white shrink-0">

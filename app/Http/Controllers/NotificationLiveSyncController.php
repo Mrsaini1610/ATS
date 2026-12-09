@@ -18,11 +18,20 @@ class NotificationLiveSyncController extends Controller
     public function sync(Request $request): JsonResponse
     {
         $since = $request->input('since');
+        $requestedScope = $request->input('scope'); // 'admin' | 'candidate' | null
         $notifications = [];
+        $recent = [];
         $unreadCount = 0;
         $userType = 'guest';
 
-        if (Auth::guard('admin')->check()) {
+        $useAdmin = $requestedScope === 'admin'
+            ? Auth::guard('admin')->check()
+            : ($requestedScope === 'candidate' ? false : Auth::guard('admin')->check());
+        $useCandidate = $requestedScope === 'candidate'
+            ? Auth::guard('web')->check()
+            : ($requestedScope === 'admin' ? false : (!$useAdmin && Auth::guard('web')->check()));
+
+        if ($useAdmin) {
             $admin = Auth::guard('admin')->user();
             $userType = 'admin';
 
@@ -37,25 +46,38 @@ class NotificationLiveSyncController extends Controller
                     $query->where('created_at', '>=', now()->subSeconds(60));
                 }
             } else {
-                $query->where('created_at', '>=', now()->subSeconds(45));
+                $query->where('created_at', '>=', now()->subSeconds(60));
             }
 
             $items = $query->limit(5)->get();
             $unreadCount = AdminNotification::where('admin_id', $admin->id)->whereNull('read_at')->count();
 
             foreach ($items as $item) {
-                $actionUrl = $item->data['action_url'] ?? url('/admin');
                 $notifications[] = [
                     'id'         => $item->uuid ?: (string) $item->id,
                     'title'      => $item->title,
                     'body'       => $item->body,
                     'type'       => $item->type ?? 'info',
-                    'action_url' => $actionUrl,
+                    'action_url' => $item->resolveActionUrl(),
                     'created_at' => $item->created_at ? $item->created_at->toIso8601String() : now()->toIso8601String(),
                     'time_ago'   => $item->created_at ? $item->created_at->diffForHumans() : 'Just now',
                 ];
             }
-        } elseif (Auth::guard('web')->check()) {
+
+            $recent = AdminNotification::where('admin_id', $admin->id)
+                ->latest()
+                ->limit(10)
+                ->get()
+                ->map(fn (AdminNotification $item) => [
+                    'id'         => $item->uuid ?: (string) $item->id,
+                    'title'      => $item->title,
+                    'body'       => $item->body,
+                    'type'       => $item->type ?? 'info',
+                    'read'       => $item->read_at !== null,
+                    'action_url' => $item->resolveActionUrl(),
+                    'time_ago'   => $item->created_at ? $item->created_at->diffForHumans() : 'Just now',
+                ])->values()->all();
+        } elseif ($useCandidate) {
             $user = Auth::guard('web')->user();
             $userType = 'candidate';
 
@@ -70,24 +92,37 @@ class NotificationLiveSyncController extends Controller
                     $query->where('created_at', '>=', now()->subSeconds(60));
                 }
             } else {
-                $query->where('created_at', '>=', now()->subSeconds(45));
+                $query->where('created_at', '>=', now()->subSeconds(60));
             }
 
             $items = $query->limit(5)->get();
             $unreadCount = UserNotification::where('user_id', $user->id)->whereNull('read_at')->count();
 
             foreach ($items as $item) {
-                $actionUrl = $item->action_url ?: ($item->data['action_url'] ?? url('/my-applications'));
                 $notifications[] = [
                     'id'         => $item->uuid ?: (string) $item->id,
                     'title'      => $item->title,
                     'body'       => $item->body,
                     'type'       => $item->type ?? 'info',
-                    'action_url' => $actionUrl,
+                    'action_url' => $item->resolveActionUrl(),
                     'created_at' => $item->created_at ? $item->created_at->toIso8601String() : now()->toIso8601String(),
                     'time_ago'   => $item->created_at ? $item->created_at->diffForHumans() : 'Just now',
                 ];
             }
+
+            $recent = UserNotification::where('user_id', $user->id)
+                ->latest()
+                ->limit(10)
+                ->get()
+                ->map(fn (UserNotification $item) => [
+                    'id'         => $item->uuid ?: (string) $item->id,
+                    'title'      => $item->title,
+                    'body'       => $item->body,
+                    'type'       => $item->type ?? 'info',
+                    'read'       => $item->read_at !== null,
+                    'action_url' => $item->resolveActionUrl(),
+                    'time_ago'   => $item->created_at ? $item->created_at->diffForHumans() : 'Just now',
+                ])->values()->all();
         }
 
         return response()->json([
@@ -96,6 +131,7 @@ class NotificationLiveSyncController extends Controller
             'server_time'   => now()->toIso8601String(),
             'unread_count'  => $unreadCount,
             'notifications' => $notifications,
+            'recent'        => $recent,
         ]);
     }
 
@@ -104,18 +140,34 @@ class NotificationLiveSyncController extends Controller
      */
     public function markAsRead(Request $request, string $id): JsonResponse
     {
-        if (Auth::guard('admin')->check()) {
+        $requestedScope = $request->input('scope');
+        $useAdmin = $requestedScope === 'admin'
+            ? Auth::guard('admin')->check()
+            : ($requestedScope === 'candidate' ? false : Auth::guard('admin')->check());
+        $useCandidate = $requestedScope === 'candidate'
+            ? Auth::guard('web')->check()
+            : ($requestedScope === 'admin' ? false : (!$useAdmin && Auth::guard('web')->check()));
+
+        if ($useAdmin) {
             $admin = Auth::guard('admin')->user();
             AdminNotification::where('admin_id', $admin->id)
                 ->where(function ($q) use ($id) {
-                    $q->where('uuid', $id)->orWhere('id', $id);
+                    if (ctype_digit($id)) {
+                        $q->where('uuid', $id)->orWhere('id', (int) $id);
+                    } else {
+                        $q->where('uuid', $id);
+                    }
                 })
                 ->update(['read_at' => now()]);
-        } elseif (Auth::guard('web')->check()) {
+        } elseif ($useCandidate) {
             $user = Auth::guard('web')->user();
             UserNotification::where('user_id', $user->id)
                 ->where(function ($q) use ($id) {
-                    $q->where('uuid', $id)->orWhere('id', $id);
+                    if (ctype_digit($id)) {
+                        $q->where('uuid', $id)->orWhere('id', (int) $id);
+                    } else {
+                        $q->where('uuid', $id);
+                    }
                 })
                 ->update(['read_at' => now()]);
         }

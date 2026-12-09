@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { Link, router, usePage, Head } from "@inertiajs/react";
 import HomepageLayout from "@/Layouts/HomepageLayout";
 import {
@@ -55,6 +55,55 @@ export default function MyApplications({
   // Modal State for Live Application Tracker & Job Details
   const [selectedApp, setSelectedApp] = useState(null);
   const [modalTab, setModalTab] = useState("timeline"); // "timeline" | "job_details" | "submission"
+  const { url: currentPageUrl } = usePage();
+  const lastDeepLinkRef = useRef("");
+
+  // Auto-open the exact application from notification deep link (?application=uuid)
+  useEffect(() => {
+    if (typeof window === "undefined" || appList.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("application");
+    const linkKey = `${currentPageUrl}::${window.location.search}`;
+    if (targetId && lastDeepLinkRef.current !== linkKey) {
+      const matched = appList.find(
+        (a) => a.uuid === targetId || String(a.id) === String(targetId)
+      );
+      if (matched) {
+        lastDeepLinkRef.current = linkKey;
+        setActiveTab("all");
+        setSelectedApp(matched);
+      }
+    }
+  }, [currentPageUrl, appList]);
+
+  // Keep selectedApp synced when list refreshes
+  useEffect(() => {
+    if (selectedApp) {
+      const updated = appList.find(
+        (a) => (a.uuid && a.uuid === selectedApp.uuid) || String(a.id) === String(selectedApp.id)
+      );
+      if (updated) {
+        setSelectedApp(updated);
+      }
+    }
+  }, [appList]);
+
+  // Real-time auto-reload on Candidate side when Interview / Docs / Offer notifications arrive
+  useEffect(() => {
+    const onLiveSync = (e) => {
+      const detail = e?.detail;
+      if (!detail || detail.scope !== "candidate") return;
+      if (Array.isArray(detail.notifications) && detail.notifications.length > 0) {
+        router.reload({
+          only: ["applications", "statusCounts"],
+          preserveScroll: true,
+          preserveState: true,
+        });
+      }
+    };
+    window.addEventListener("ats:live-sync", onLiveSync);
+    return () => window.removeEventListener("ats:live-sync", onLiveSync);
+  }, []);
 
   // Status mapping helper
   const getStatusConfig = (status) => {
@@ -541,6 +590,54 @@ export default function MyApplications({
                             Contact: {app.interview_contact_person}
                           </span>
                         )}
+                      </div>
+                    )}
+
+                    {/* Document Upload Link Banner (if Interview Passed) */}
+                    {app.document_upload_token && (
+                      <div className="mt-4 p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-start gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="font-bold">
+                              {app.documents_status === "approved"
+                                ? "Verification Documents Approved ✓"
+                                : app.documents_status === "rejected"
+                                ? "Action Required: Re-upload Rejected Verification Documents"
+                                : app.documents_status === "submitted"
+                                ? "Documents Submitted • Pending HR Verification"
+                                : "Interview Passed! Upload Verification Documents"}
+                            </p>
+                            {app.documents_review_notes && (
+                              <p className="text-[11px] text-amber-800 mt-0.5">
+                                Note: {app.documents_review_notes}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <a
+                            href={`/documents/upload/${app.document_upload_token}`}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-2xs"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>
+                              {app.documents_status === "approved"
+                                ? "View Uploaded Docs"
+                                : "Upload Documents →"}
+                            </span>
+                          </a>
+                          {app.offer_letter_path && (
+                            <a
+                              href={`/storage/${app.offer_letter_path}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold text-xs shadow-2xs"
+                            >
+                              <Download className="w-3.5 h-3.5" /> Offer Letter PDF
+                            </a>
+                          )}
+                        </div>
                       </div>
                     )}
 

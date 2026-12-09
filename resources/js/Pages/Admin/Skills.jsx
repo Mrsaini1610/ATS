@@ -69,7 +69,7 @@ export default function Skills({ skills = [] }) {
       category: skill.category,
       demand: skill.demand,
     });
-    setModal({ mode: "edit", id: skill.id });
+    setModal({ mode: "edit", id: skill.id, uuid: skill.uuid });
   };
 
   const handleSubmit = (e) => {
@@ -80,7 +80,7 @@ export default function Skills({ skills = [] }) {
         onSuccess: () => setModal(null),
       });
     } else {
-      put(route("admin.skills.update", modal.id), {
+      put(route("admin.skills.update", modal.uuid), {
         preserveScroll: true,
         onSuccess: () => setModal(null),
       });
@@ -114,7 +114,7 @@ export default function Skills({ skills = [] }) {
 
   return (
     <>
-      <Head title="Skill Management - ATS Admin" />
+      <Head title="Skill Management - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-25">
         {flash?.success && (
@@ -396,7 +396,7 @@ export default function Skills({ skills = [] }) {
               <div className="flex items-center justify-between pt-3 border-t border-slate-100 mt-auto">
                 <button
                   type="button"
-                  onClick={() => toggleActive(skill.id)}
+                  onClick={() => toggleActive(skill.uuid)}
                   className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer transition ${
                     skill.active
                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
@@ -422,7 +422,7 @@ export default function Skills({ skills = [] }) {
                     {can("delete_skills") && (
                       <button
                         type="button"
-                        onClick={() => deleteSkill(skill.id, skill.name)}
+                        onClick={() => deleteSkill(skill.uuid, skill.name)}
                         className="p-1.5 text-rose-500 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl cursor-pointer transition shadow-2xs"
                         title="Delete Skill"
                       >

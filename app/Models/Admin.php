@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -10,7 +11,7 @@ use Illuminate\Support\Str;
 
 class Admin extends Authenticatable
 {
-    use HasFactory, Notifiable, SoftDeletes;
+    use HasFactory, Notifiable, SoftDeletes, ResolvesUuidOrIdRouteBinding;
 
     protected $table = 'admins';
 
@@ -20,11 +21,17 @@ class Admin extends Authenticatable
         'username',
         'email',
         'phone',
+        'city',
+        'designation',
+        'address',
+        'bio',
         'password',
         'role',
+        'referral_code',
         'permissions',
         'profile_image',
         'status',
+        'is_profile_complete',
         'is_online',
         'last_active',
         'web_is_online',
@@ -32,6 +39,7 @@ class Admin extends Authenticatable
         'current_web_session_id',
         'last_web_login_at',
         'must_change_password',
+        'password_changed_at',
         'created_by',
         'remember_token',
         'reset_password_token',
@@ -48,11 +56,13 @@ class Admin extends Authenticatable
     {
         return [
             'status' => 'boolean',
+            'is_profile_complete' => 'boolean',
             'is_online' => 'boolean',
             'last_active' => 'datetime',
             'web_is_online' => 'boolean',
             'web_last_active' => 'datetime',
             'must_change_password' => 'boolean',
+            'password_changed_at' => 'datetime',
             'permissions' => 'array',
             'reset_password_token_expires_at' => 'datetime',
             'password' => 'hashed',
@@ -66,7 +76,49 @@ class Admin extends Authenticatable
             if (empty($model->uuid)) {
                 $model->uuid = (string) Str::uuid();
             }
+            if (empty($model->referral_code)) {
+                $model->referral_code = self::generateUniqueReferralCode($model->name);
+            } else {
+                $model->referral_code = strtoupper(trim((string) $model->referral_code));
+            }
         });
+
+        static::updating(function ($model) {
+            $originalCode = $model->getOriginal('referral_code');
+            if (!empty($originalCode)) {
+                // Staff referral codes are immutable once generated
+                $model->referral_code = $originalCode;
+            } elseif (empty($model->referral_code)) {
+                $model->referral_code = self::generateUniqueReferralCode($model->name);
+            }
+        });
+    }
+
+    public static function generateUniqueReferralCode(?string $name = null): string
+    {
+        $prefix = strtoupper(preg_replace('/[^A-Za-z]/', '', (string) $name));
+        $prefix = substr($prefix !== '' ? $prefix : 'AT', 0, 2);
+        if (strlen($prefix) < 2) {
+            $prefix = str_pad($prefix, 2, 'X');
+        }
+
+        do {
+            $code = 'ATS-' . $prefix . strtoupper(Str::random(4));
+        } while (self::withTrashed()->where('referral_code', $code)->exists());
+
+        return $code;
+    }
+
+    public static function findByReferralCode(?string $code): ?self
+    {
+        $normalized = strtoupper(trim((string) $code));
+        if ($normalized === '') {
+            return null;
+        }
+
+        return self::where('status', 1)
+            ->whereRaw('UPPER(referral_code) = ?', [$normalized])
+            ->first();
     }
 
     // Role helper methods (Ye missing the, isliye error aaya)
@@ -83,6 +135,64 @@ class Admin extends Authenticatable
     public function isTeamMember(): bool
     {
         return $this->role === 'team_member';
+    }
+
+    /**
+     * Generate a strong, readable temporary password for new staff or SuperAdmin reset.
+     */
+    public static function generateTemporaryPassword(): string
+    {
+        $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        $lower = 'abcdefghjkmnpqrstuvwxyz';
+        $digits = '23456789';
+        $symbols = '@#$!';
+
+        $chars = [
+            $upper[random_int(0, strlen($upper) - 1)],
+            $upper[random_int(0, strlen($upper) - 1)],
+            $lower[random_int(0, strlen($lower) - 1)],
+            $lower[random_int(0, strlen($lower) - 1)],
+            $lower[random_int(0, strlen($lower) - 1)],
+            $symbols[random_int(0, strlen($symbols) - 1)],
+            $digits[random_int(0, strlen($digits) - 1)],
+            $digits[random_int(0, strlen($digits) - 1)],
+            $digits[random_int(0, strlen($digits) - 1)],
+            $lower[random_int(0, strlen($lower) - 1)],
+        ];
+        shuffle($chars);
+
+        return implode('', $chars);
+    }
+
+    /**
+     * Missing required admin/team profile fields (single source of truth).
+     */
+    public function missingProfileFields(): array
+    {
+        $missing = [];
+        if (trim((string) $this->name) === '') {
+            $missing[] = 'name';
+        }
+        if (trim((string) $this->email) === '') {
+            $missing[] = 'email';
+        }
+        $phoneDigits = preg_replace('/\D/', '', (string) $this->phone);
+        if (strlen($phoneDigits) < 10) {
+            $missing[] = 'phone';
+        }
+        if (trim((string) $this->city) === '') {
+            $missing[] = 'city';
+        }
+        if (trim((string) $this->designation) === '') {
+            $missing[] = 'designation';
+        }
+
+        return $missing;
+    }
+
+    public function isProfileComplete(): bool
+    {
+        return count($this->missingProfileFields()) === 0;
     }
 
     public function permissionList(): array
@@ -107,10 +217,15 @@ class Admin extends Authenticatable
                 'view_users',
                 'add_users',
                 'view_companies',
+                'view_client_companies',
                 'view_categories',
                 'view_subcategories',
                 'view_skills',
                 'view_interviews',
+                'view_recruiter_pipeline',
+                'view_hr_documents',
+                'view_partners',
+                'view_settings',
                 'view_tasks',
                 'view_team_member',
                 'create_team_member',
@@ -121,7 +236,7 @@ class Admin extends Authenticatable
             $list = array_values(array_unique(array_merge($list, $defaultAdminPermissions)));
         }
 
-        // 2. Team member role can NEVER have staff/team management permissions
+        // 2. Team member role can NEVER have staff management or Client Company write permissions
         if ($this->role === 'team_member') {
             $staffPerms = [
                 'view_team_member',
@@ -129,6 +244,10 @@ class Admin extends Authenticatable
                 'edit_team_member',
                 'status_team_member',
                 'delete_team_member',
+                'create_client_companies',
+                'edit_client_companies',
+                'status_client_companies',
+                'delete_client_companies',
             ];
             $list = array_values(array_diff($list, $staffPerms));
         }
@@ -172,6 +291,11 @@ class Admin extends Authenticatable
     public function assignedTasks()
     {
         return $this->hasMany(Task::class, 'member_id');
+    }
+
+    public function referredUsers()
+    {
+        return $this->hasMany(User::class, 'referred_by_admin_id');
     }
 
     public function getRouteKeyName(): string

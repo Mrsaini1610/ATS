@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
 class Interview extends Model
 {
-    use HasFactory;
+    use HasFactory, ResolvesUuidOrIdRouteBinding;
 
     protected $table = 'interviews';
 
@@ -22,23 +23,32 @@ class Interview extends Model
         'candidate_phone',
         'job_title',
         'company',
+        'company_uuid',
         'scheduled_by',
+        'recruiter_id',
+        'recruiter_name',
         'interviewer',
         'round',
         'meeting_link',
         'scheduled_at',
+        'lineup_date',
         'interview_date',
         'interview_time',
         'mode',
         'status',
+        'result',
+        'result_updated_at',
+        'result_updated_by',
         'interested',
         'remark',
     ];
 
     protected $casts = [
-        'interview_date' => 'date',
-        'scheduled_at'   => 'date',
-        'interested'     => 'boolean',
+        'interview_date'    => 'date',
+        'scheduled_at'      => 'date',
+        'lineup_date'       => 'date',
+        'result_updated_at' => 'datetime',
+        'interested'        => 'boolean',
     ];
 
     protected static function booted()

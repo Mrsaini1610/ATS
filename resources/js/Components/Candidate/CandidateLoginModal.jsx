@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import axios from "axios";
 import { router } from "@inertiajs/react";
-import { auth } from "@/firebase";
-import { RecaptchaVerifier, signInWithPhoneNumber } from "firebase/auth";
 import {
   ArrowRight,
   RefreshCw,
@@ -25,11 +23,11 @@ export default function CandidateLoginModal({
 }) {
   const [step, setStep] = useState("phone"); // 'phone' | 'otp'
   const [phone, setPhone] = useState("");
-  const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+  const [otp, setOtp] = useState(["", "", "", ""]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [resendTimer, setResendTimer] = useState(0);
-  const [confirmationResult, setConfirmationResult] = useState(null);
+  const [sessionId, setSessionId] = useState("");
   const otpRefs = useRef([]);
 
   useEffect(() => {
@@ -42,7 +40,7 @@ export default function CandidateLoginModal({
     if (isOpen) {
       setStep("phone");
       setPhone("");
-      setOtp(["", "", "", "", "", ""]);
+      setOtp(["", "", "", ""]);
       setError("");
       setLoading(false);
       const originalOverflow = document.body.style.overflow;
@@ -77,69 +75,24 @@ export default function CandidateLoginModal({
       setLoading(true);
       setError("");
 
-      // Initialize Invisible Firebase Recaptcha
-      if (!window.recaptchaVerifier) {
-        window.recaptchaVerifier = new RecaptchaVerifier(
-          auth,
-          "recaptcha-modal-container",
-          {
-            size: "invisible",
-          }
-        );
-        await window.recaptchaVerifier.render();
-      }
+      const resp = await axios.post("/send-otp", { phone: cleanDigits });
 
-      const appVerifier = window.recaptchaVerifier;
-
-      const result = await signInWithPhoneNumber(
-        auth,
-        "+91" + cleanDigits,
-        appVerifier
-      );
-
-      setConfirmationResult(result);
-      setStep("otp");
-      setResendTimer(60);
-      setTimeout(() => {
-        otpRefs.current[0]?.focus();
-      }, 150);
-    } catch (err) {
-      console.warn("Firebase OTP issue, checking fallback:", err);
-      // If Firebase fails (e.g. quota or billing), allow direct login for demo / registered accounts
-      if (err.message && err.message.includes("BILLING_NOT_ENABLED")) {
-        try {
-          const directLogin = await axios.post("/phone-login", {
-            phone: cleanDigits,
-            job_id: jobKey || undefined,
-          });
-          if (directLogin.data.success) {
-            window.dispatchEvent(
-              new CustomEvent("ats_user_logged_in", { detail: directLogin.data.user })
-            );
-            if (jobKey) {
-              onClose();
-              router.visit(`/apply/${jobKey}`);
-              return;
-            }
-            router.reload({
-              only: ["auth", "candidateProfile"],
-              preserveScroll: true,
-              preserveState: true,
-            });
-            if (onSuccess) onSuccess(directLogin.data.user);
-            onClose();
-            return;
-          }
-        } catch (subErr) {
-          setError("Failed to send OTP. Please check your connection.");
-        }
-      } else if (err.code === "auth/invalid-phone-number") {
-        setError("Invalid phone number format. Please enter a valid 10-digit number.");
-      } else if (err.code === "auth/too-many-requests") {
-        setError("Too many requests sent. Please wait a minute and try again.");
+      if (resp.data.success) {
+        setSessionId(resp.data.session_id);
+        setStep("otp");
+        setResendTimer(60);
+        setTimeout(() => {
+          otpRefs.current[0]?.focus();
+        }, 150);
       } else {
-        setError(err.message || "Failed to send verification code. Please try again.");
+        setError(resp.data.message || "Failed to send verification code. Please try again.");
       }
+    } catch (err) {
+      console.error("Send OTP issue:", err);
+      setError(
+        err.response?.data?.message ||
+        "Failed to send verification code. Please check your network and try again."
+      );
     } finally {
       setLoading(false);
     }
@@ -150,7 +103,7 @@ export default function CandidateLoginModal({
     const next = [...otp];
     next[i] = val;
     setOtp(next);
-    if (val && i < 5) otpRefs.current[i + 1]?.focus();
+    if (val && i < 3) otpRefs.current[i + 1]?.focus();
     if (!val && i > 0) otpRefs.current[i - 1]?.focus();
   };
 
@@ -162,18 +115,18 @@ export default function CandidateLoginModal({
 
   const handleOtpPaste = (e) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
-    if (pasted.length === 6) {
+    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 4);
+    if (pasted.length === 4) {
       setOtp(pasted.split(""));
-      otpRefs.current[5]?.focus();
+      otpRefs.current[3]?.focus();
     }
   };
 
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     const code = otp.join("");
-    if (code.length < 6) {
-      setError("Please enter the complete 6-digit OTP code.");
+    if (code.length < 4) {
+      setError("Please enter the complete 4-digit OTP code.");
       return;
     }
 
@@ -181,20 +134,50 @@ export default function CandidateLoginModal({
       setLoading(true);
       setError("");
 
-      if (confirmationResult) {
-        await confirmationResult.confirm(code);
-      }
-
       const cleanDigits = phone.replace(/\D/g, "");
+      let storedLat = typeof window !== "undefined" ? localStorage.getItem("ats_user_lat") : null;
+      let storedLng = typeof window !== "undefined" ? localStorage.getItem("ats_user_lng") : null;
+      let storedCity = typeof window !== "undefined" ? localStorage.getItem("ats_candidate_city") : null;
+      let storedArea = "";
+      try {
+        const parsedLoc = JSON.parse(localStorage.getItem("user_selected_location") || "{}");
+        storedLat = storedLat || parsedLoc.latitude || null;
+        storedLng = storedLng || parsedLoc.longitude || null;
+        storedCity = storedCity || parsedLoc.city || null;
+        storedArea = parsedLoc.area || "";
+      } catch {}
+
       const res = await axios.post("/phone-login", {
         phone: cleanDigits,
+        session_id: sessionId,
+        otp: code,
         job_id: jobKey || undefined,
+        latitude: storedLat ? parseFloat(storedLat) : undefined,
+        longitude: storedLng ? parseFloat(storedLng) : undefined,
+        city: storedCity || undefined,
+        area: storedArea || undefined,
       });
 
       if (res.data.success) {
+        if (res.data.csrf_token && typeof document !== "undefined") {
+          const meta = document.querySelector('meta[name="csrf-token"]');
+          if (meta) meta.setAttribute("content", res.data.csrf_token);
+          axios.defaults.headers.common["X-CSRF-TOKEN"] = res.data.csrf_token;
+        }
         window.dispatchEvent(
           new CustomEvent("ats_user_logged_in", { detail: res.data.user })
         );
+        // If new candidate or profile incomplete, navigate immediately to Profile Completion step
+        if (!res.data.profile_complete) {
+          onClose();
+          const refParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ref") : "";
+          const params = new URLSearchParams();
+          if (jobKey) params.set("job", jobKey);
+          if (refParam) params.set("ref", refParam.toUpperCase());
+          const qs = params.toString();
+          window.location.assign(qs ? `/login?${qs}` : "/login");
+          return;
+        }
         if (jobKey) {
           onClose();
           router.visit(`/apply/${jobKey}`);
@@ -211,14 +194,8 @@ export default function CandidateLoginModal({
         setError(res.data.message || "Login failed. Please try again.");
       }
     } catch (err) {
-      console.error(err);
-      if (err.code === "auth/invalid-verification-code") {
-        setError("Invalid OTP code. Please enter the correct 6-digit code.");
-      } else if (err.code === "auth/code-expired") {
-        setError("OTP has expired. Please click Resend OTP to get a new code.");
-      } else {
-        setError(err.response?.data?.message || err.message || "Verification failed. Please try again.");
-      }
+      console.error("Verification error:", err);
+      setError(err.response?.data?.message || err.message || "Verification failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -309,7 +286,7 @@ export default function CandidateLoginModal({
                   />
                 </div>
                 <p className="text-[11px] text-gray-400 mt-1.5">
-                  We will send a 6-digit OTP code to verify your phone number
+                  We will send a 4-digit OTP code to verify your phone number
                 </p>
               </div>
 
@@ -358,7 +335,7 @@ export default function CandidateLoginModal({
               </div>
 
               <h3 className="text-lg sm:text-xl font-extrabold text-gray-900 tracking-tight">
-                Enter 6-Digit OTP
+                Enter 4-Digit OTP
               </h3>
 
               <div className="mt-1.5 flex items-center justify-center gap-1.5 text-xs text-gray-600 flex-wrap">
@@ -396,7 +373,7 @@ export default function CandidateLoginModal({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                    Enter 6-Digit Code
+                    Enter 4-Digit Code
                   </span>
                   <button
                     type="button"
@@ -411,7 +388,7 @@ export default function CandidateLoginModal({
                   </button>
                 </div>
 
-                <div className="flex justify-between gap-1.5 sm:gap-2 w-full max-w-xs mx-auto">
+                <div className="flex justify-center gap-2.5 sm:gap-3 w-full max-w-[260px] mx-auto">
                   {otp.map((digit, i) => (
                     <input
                       key={i}
@@ -424,7 +401,7 @@ export default function CandidateLoginModal({
                       onChange={(e) => handleOtpChange(i, e.target.value)}
                       onKeyDown={(e) => handleOtpKeyDown(i, e)}
                       onPaste={handleOtpPaste}
-                      className="flex-1 min-w-0 max-w-[46px] h-12 sm:h-13 text-center text-lg sm:text-2xl font-black bg-slate-50 border-2 border-slate-200 rounded-xl outline-none focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-100 text-gray-900 transition shadow-2xs"
+                      className="w-13 sm:w-14 h-13 sm:h-14 text-center text-xl sm:text-2xl font-black bg-slate-50 border-2 border-slate-200 rounded-xl outline-none focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-100 text-gray-900 transition shadow-2xs"
                     />
                   ))}
                 </div>
@@ -450,7 +427,7 @@ export default function CandidateLoginModal({
 
               <button
                 type="submit"
-                disabled={loading || otp.join("").length !== 6}
+                disabled={loading || otp.join("").length !== 4}
                 className="w-full py-3 sm:py-3.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white rounded-2xl text-xs sm:text-sm font-bold transition shadow-md shadow-emerald-600/30 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {loading ? (
@@ -468,9 +445,6 @@ export default function CandidateLoginModal({
             </form>
           </>
         )}
-
-        {/* Invisible container for Firebase recaptcha */}
-        <div id="recaptcha-modal-container"></div>
 
         {/* Modal Footer / Trust Badges */}
         <div className="mt-4 sm:mt-5 pt-3.5 sm:pt-4 border-t border-gray-100 text-center">

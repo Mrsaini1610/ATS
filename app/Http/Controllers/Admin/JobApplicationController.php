@@ -7,6 +7,7 @@ use App\Models\JobApplication;
 use App\Models\Admin;
 use App\Services\AuditLogService;
 use App\Services\MailService;
+use App\Services\OfferLetterService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -24,11 +25,15 @@ class JobApplicationController extends Controller
         }
 
         $query = JobApplication::query()
-            ->with(['jobPost.companyRelation', 'assignedCallingMember', 'candidate.defaultResume'])
+            ->with(['jobPost.companyRelation', 'assignedCallingMember', 'candidate.defaultResume', 'documents.reviewer', 'interviews', 'documentsReviewer'])
             ->latest();
 
         if ($request->filled('job_id')) {
-            $query->where('job_id', $request->input('job_id'));
+            $jobKey = (string) $request->input('job_id');
+            $query->where(function ($q) use ($jobKey) {
+                $q->where('job_uuid', $jobKey)
+                  ->orWhereHas('jobPost', fn($jq) => $jq->whereUuidOrId($jobKey));
+            });
         }
         if ($request->filled('job_uuid')) {
             $query->whereHas('jobPost', fn($q) => $q->where('uuid', $request->input('job_uuid')));
@@ -158,9 +163,9 @@ class JobApplicationController extends Controller
             }
 
             return [
-                'id'                 => $app->id,
+                'id'                 => $app->uuid,
                 'uuid'               => $app->uuid,
-                'jobId'              => $app->job_id,
+                'jobId'              => $jobPost?->uuid ?? $app->job_uuid,
                 'userName'           => $app->candidate_name ?? ($app->candidate->full_name ?? 'Applicant'),
                 'userPhone'          => $app->candidate_phone ?? ($app->candidate->phone ?? '—'),
                 'userEmail'          => $app->candidate_email ?? ($app->candidate->email ?? null),
@@ -179,7 +184,7 @@ class JobApplicationController extends Controller
                 'isJobClosed'        => $isJobClosed,
                 'jobStatus'          => $jobPost?->status ?? 'closed',
                 'jobPost'            => $jobPost ? [
-                    'id'                   => $jobPost->id,
+                    'id'                   => $jobPost->uuid,
                     'uuid'                 => $jobPost->uuid,
                     'title'                => $jobPost->title,
                     'company'              => $jobPost->company,
@@ -201,6 +206,11 @@ class JobApplicationController extends Controller
                     'responsibilities'     => is_array($jobPost->key_responsibilities) ? $jobPost->key_responsibilities : [],
                     'qualifications'       => is_array($jobPost->qualifications) ? $jobPost->qualifications : (json_decode($jobPost->qualifications, true) ?: []),
                     'perks'                => is_array($jobPost->perks) ? $jobPost->perks : [],
+                    'workingDays'          => $jobPost->working_days,
+                    'shiftTiming'          => $jobPost->shift_timing,
+                    'bonusOffered'         => $jobPost->bonus_offered,
+                    'requiredDocuments'    => $app->getRequiredDocumentsList(),
+                    'offerLetterTerms'     => $jobPost->offer_letter_terms,
                     'deadline'             => $jobPost->last_date ? $jobPost->last_date->format('d M Y') : null,
                     'postedAt'             => $jobPost->created_at ? $jobPost->created_at->format('d M Y') : null,
                     'contactPerson'        => $jobPost->contact_person,
@@ -209,7 +219,7 @@ class JobApplicationController extends Controller
                 ] : null,
                 'status'             => $app->status ?? 'applied',
                 'appliedAt'          => $app->created_at ? $app->created_at->format('d M Y') : 'Recent',
-                'assignedTo'         => $app->assigned_calling_team_member_id,
+                'assignedTo'         => $app->assignedCallingMember?->uuid,
                 'assignedToName'     => $app->assignedCallingMember->name ?? null,
                 'remark'             => $app->admin_notes ?? $app->call_notes ?? null,
                 'interviewDate'      => $app->interview_date_time ? $app->interview_date_time->format('d M Y, h:i A') : null,
@@ -233,18 +243,50 @@ class JobApplicationController extends Controller
                 'linkedin'           => $linkedin,
                 'offerSalaryPackage' => $app->offer_salary_package,
                 'offerJoiningDate'   => $app->offer_joining_date ? $app->offer_joining_date->format('d M Y') : null,
+                'offerDesignation'   => $app->offer_designation,
+                'offerWorkLocation'  => $app->offer_work_location,
+                'offerFacilities'    => $app->offer_facilities ?: [],
+                'offerTerms'         => $app->offer_terms,
+                'offerLetterPdfUrl'  => $app->offer_letter_path ? route('admin.offer-letters.download', $app->uuid) : null,
+                'offerLetterSentAt'  => $app->offer_letter_sent_at ? $app->offer_letter_sent_at->format('d M Y, h:i A') : null,
+                'offerDefaults'      => OfferLetterService::buildJobOfferDefaults($app),
+                'hasInterview'       => $app->interviews->isNotEmpty() || !empty($app->interview_date_time) || in_array($app->status, ['interview_scheduled', 'interview_passed', 'offer_letter_generated', 'hired'], true),
+                'hasPassedInterview' => $app->hasPassedInterview(),
+                'interviewResult'    => $app->interviews->sortByDesc('id')->first()?->result ?? ($app->hasPassedInterview() ? 'passed' : 'pending'),
+                'documentUploadUrl'  => !empty($app->document_upload_token) ? url('/documents/upload/' . $app->document_upload_token) : null,
+                'documentsStatus'    => $app->documents_status ?: 'not_requested',
+                'documentsReviewNotes' => $app->documents_review_notes,
+                'documentsReviewedAt'  => $app->documents_reviewed_at?->format('d M Y, h:i A'),
+                'documentsReviewer'    => $app->documentsReviewer?->name,
+                'requiredDocuments'  => $app->getRequiredDocumentsList(),
+                'documents'          => $app->documents->map(fn($d) => [
+                    'uuid'            => $d->uuid,
+                    'id'              => $d->uuid,
+                    'documentType'    => $d->document_type,
+                    'fileName'        => $d->file_name,
+                    'fileUrl'         => $d->file_url,
+                    'status'          => $d->status,
+                    'rejectionReason' => $d->rejection_reason,
+                    'reviewerName'    => $d->reviewer?->name,
+                    'uploadedAt'      => $d->created_at?->format('d M Y, h:i A'),
+                ])->values(),
+                'canGenerateOffer'   => $app->canGenerateOfferLetter(),
                 'presence'           => $app->candidate ? \App\Services\PresenceService::getUserPresence($app->candidate) : null,
             ];
         });
 
-        if ($admin->isSuperAdmin()) {
+        if ($admin->isSuperAdmin() || $admin->isAdmin()) {
             $teamMembers = Admin::whereIn('role', ['team_member', 'admin'])
                 ->where('status', 1)
-                ->get(['id', 'name', 'role', 'phone', 'email']);
-        } elseif ($admin->isAdmin()) {
-            $teamMembers = Admin::whereIn('role', ['team_member', 'admin'])
-                ->where('status', 1)
-                ->get(['id', 'name', 'role', 'phone', 'email']);
+                ->get(['uuid', 'name', 'role', 'phone', 'email'])
+                ->map(fn($m) => [
+                    'id'    => $m->uuid,
+                    'uuid'  => $m->uuid,
+                    'name'  => $m->name,
+                    'role'  => $m->role,
+                    'phone' => $m->phone,
+                    'email' => $m->email,
+                ]);
         } else {
             $teamMembers = collect([]);
         }
@@ -264,15 +306,46 @@ class JobApplicationController extends Controller
             'status' => 'required|string|max:100',
         ]);
 
+        $newStatus = $validated['status'];
+        if ($application->status === $newStatus) {
+            return redirect()->back()->with('info', "Application is already marked as '{$newStatus}'.");
+        }
+
+        if ($error = $this->validateStatusTransition($application, $newStatus)) {
+            return redirect()->back()->with('error', $error);
+        }
+
         $adminId = auth('admin')->id();
 
         // Check if admin ID exists in `members` table to satisfy the foreign key constraint
         $isValidMember = $adminId && DB::table('members')->where('id', $adminId)->exists();
 
-        $application->status = $validated['status'];
+        $application->status = $newStatus;
         $application->reviewed_at = now();
         $application->reviewed_by = $isValidMember ? $adminId : null;
-        $application->save();
+
+        if ($newStatus === 'interview_passed') {
+            \App\Models\Interview::where('application_id', $application->id)
+                ->orWhere('application_uuid', $application->uuid)
+                ->latest('id')
+                ->limit(1)
+                ->update([
+                    'status'            => 'done',
+                    'result'            => 'passed',
+                    'result_updated_at' => now(),
+                    'result_updated_by' => $adminId,
+                ]);
+            $uploadUrl = OfferLetterService::ensureDocumentUploadLink($application);
+            defer(function () use ($application, $uploadUrl) {
+                try {
+                    MailService::sendDocumentUploadLink($application, $uploadUrl);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed sending document upload link: ' . $e->getMessage());
+                }
+            });
+        } else {
+            $application->save();
+        }
 
         // Dispatch Email, In-App Notification & Push Notification via defer() so Admin gets instant response
         defer(function () use ($application, $validated) {
@@ -295,18 +368,79 @@ class JobApplicationController extends Controller
         return redirect()->back()->with('success', "Application status updated to {$validated['status']}.");
     }
 
+    /**
+     * Enforce conditional forward-only pipeline rules on Application Status updates.
+     */
+    protected function validateStatusTransition(JobApplication $application, string $target): ?string
+    {
+        $current = (string) ($application->status ?: 'applied');
+        $terminal = ['hired', 'rejected', 'cancelled', 'not_selected'];
+
+        if (in_array($current, $terminal, true)) {
+            return "Pipeline is locked because application is already finalized as '" . str_replace('_', ' ', $current) . "'.";
+        }
+
+        if ($target === 'offer_letter_generated' && !$application->canGenerateOfferLetter()) {
+            return 'Offer Letter requires Interview Passed and Approved Documents first.';
+        }
+
+        if ($target === 'hired' && !in_array($current, ['offer_letter_generated'], true) && empty($application->offer_letter_path)) {
+            return 'Candidate can only be marked Hired after the Offer Letter is generated.';
+        }
+
+        $hasInterview = $application->interviews()->exists()
+            || !empty($application->interview_date_time)
+            || in_array($current, ['interview_scheduled', 'interview_passed', 'offer_letter_generated', 'hired'], true);
+
+        if ($target === 'interview_passed' && !$hasInterview) {
+            return 'Schedule an interview first before marking Interview Passed.';
+        }
+
+        if ($current === 'offer_letter_generated') {
+            $allowed = ['hired', 'cancelled', 'not_selected', 'rejected'];
+            return in_array($target, $allowed, true)
+                ? null
+                : 'Offer Letter is already generated. You can only mark Hired or Cancelled/Not Selected.';
+        }
+
+        if ($current === 'interview_passed' || $application->hasPassedInterview()) {
+            $allowed = ['offer_letter_generated', 'rejected', 'cancelled', 'not_selected'];
+            return in_array($target, $allowed, true)
+                ? null
+                : 'Candidate already passed the interview. Proceed to Documents Approval / Offer Letter (cannot move backward).';
+        }
+
+        if ($current === 'interview_scheduled') {
+            $allowed = ['interview_passed', 'waiting_list', 'rejected', 'cancelled', 'not_selected'];
+            return in_array($target, $allowed, true)
+                ? null
+                : 'Interview is already scheduled. Next valid steps: Interview Passed, Waiting List, or Not Selected/Cancelled.';
+        }
+
+        if ($current !== 'applied' && $target === 'applied') {
+            return 'Cannot move application backward to Applied stage.';
+        }
+
+        return null;
+    }
+
     public function assign(Request $request, JobApplication $application)
     {
         $validated = $request->validate([
-            'team_member_id' => 'required|exists:admins,id',
+            'team_member_id' => 'required|string',
         ]);
 
-        $application->assigned_calling_team_member_id = $validated['team_member_id'];
+        $assignee = Admin::findByUuidOrId($validated['team_member_id']);
+        if (!$assignee) {
+            return redirect()->back()->withErrors(['team_member_id' => 'Selected staff member does not exist.']);
+        }
+
+        $application->assigned_calling_team_member_id = $assignee->id;
         $application->assigned_to_calling_team_at = now();
         $application->save();
 
         // Notify assigned team member and Super Admin via defer()
-        $assigneeId = $validated['team_member_id'];
+        $assigneeId = $assignee->id;
         defer(function () use ($application, $assigneeId) {
             try {
                 $assignee = Admin::find($assigneeId);
@@ -350,15 +484,27 @@ class JobApplicationController extends Controller
 
     public function saveOfferDetails(Request $request, JobApplication $application)
     {
+        if (!$application->hasPassedInterview()) {
+            return redirect()->back()->with('error', 'Offer Letter blocked: Candidate must pass the interview first.');
+        }
+
+        if (!$application->areDocumentsApproved()) {
+            return redirect()->back()->with('error', 'Offer Letter blocked: Candidate documents must be uploaded and approved by Admin or Team Member first.');
+        }
+
         $validated = $request->validate([
-            'salary'        => 'nullable|string|max:255',
-            'joining_date'  => 'nullable|date',
-            'designation'   => 'nullable|string|max:255',
-            'work_location' => 'nullable|string|max:255',
+            'salary'        => 'required|string|max:255',
+            'joining_date'  => 'required|date',
+            'designation'   => 'required|string|max:255',
+            'work_location' => 'required|string|max:255',
+            'working_days'  => 'nullable|string|max:120',
+            'shift_timing'  => 'nullable|string|max:120',
             'facilities'    => 'nullable|array',
             'facilities.*'  => 'nullable|string|max:255',
             'terms'         => 'nullable|string',
         ]);
+
+        $pdfPath = OfferLetterService::generateOfferPdf($application, $validated);
 
         $application->offer_salary_package      = $validated['salary'] ?? null;
         $application->offer_joining_date        = $validated['joining_date'] ?? null;
@@ -366,12 +512,13 @@ class JobApplicationController extends Controller
         $application->offer_work_location       = $validated['work_location'] ?? null;
         $application->offer_facilities          = $validated['facilities'] ?? [];
         $application->offer_terms               = $validated['terms'] ?? null;
+        $application->offer_letter_path         = $pdfPath;
         $application->offer_letter_triggered_at = now();
         $application->offer_letter_sent_at      = now();
         $application->status                    = 'offer_letter_generated';
         $application->save();
 
-        // Dispatch Offer Letter Email & Notifications to Candidate + Super Admin + Creator Admin
+        // Dispatch Offer Letter Email (with PDF attachment) & Notifications
         try {
             MailService::sendOfferLetter($application, [
                 'salary'        => $validated['salary'] ?? null,
@@ -380,6 +527,7 @@ class JobApplicationController extends Controller
                 'work_location' => $validated['work_location'] ?? null,
                 'facilities'    => $validated['facilities'] ?? [],
                 'terms'         => $validated['terms'] ?? null,
+                'pdf_path'      => $pdfPath,
             ]);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Failed sending offer letter email/notifications: ' . $e->getMessage());
@@ -393,11 +541,12 @@ class JobApplicationController extends Controller
                 'salary'       => $application->offer_salary_package,
                 'joining_date' => $application->offer_joining_date,
                 'facilities'   => $application->offer_facilities,
+                'pdf_path'     => $pdfPath,
             ],
             'offers',
             $application
         );
 
-        return redirect()->back()->with('success', 'Offer Letter successfully generated & sent to candidate.');
+        return redirect()->back()->with('success', 'Offer Letter PDF successfully generated & sent via email to candidate.');
     }
 }

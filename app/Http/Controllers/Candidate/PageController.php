@@ -32,6 +32,8 @@ class PageController extends Controller
             // Explicitly table prefix job_posts.status use karein
             $q->whereIn('job_posts.status', ['active', 'approved']);
         }])
+        ->orderByRaw('CASE WHEN COALESCE(categories.sort_order, 0) > 0 THEN 0 ELSE 1 END')
+        ->orderBy('categories.sort_order', 'asc')
         ->orderByDesc('job_posts_count')
         ->orderBy('categories.name', 'asc')
         ->get()

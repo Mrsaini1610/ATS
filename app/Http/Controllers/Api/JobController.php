@@ -1040,6 +1040,30 @@ class JobController extends Controller
 
             $job->increment('applicants');
 
+            // Mark any incomplete apply-funnel logs for this candidate + job as completed
+            try {
+                \App\Models\AuditLog::query()
+                    ->where('actor_type', 'candidate')
+                    ->where('actor_id', $user->id)
+                    ->where('module', 'applications')
+                    ->where('status', 'incomplete')
+                    ->whereIn('action', ['job_apply_started', 'job_apply_step', 'job_apply_abandoned'])
+                    ->where(function ($q) use ($job) {
+                        $q->where('details->job_uuid', $job->uuid)
+                          ->orWhere('entity_id', (string) $job->uuid);
+                    })
+                    ->get()
+                    ->each(function ($log) {
+                        $d = is_array($log->details) ? $log->details : [];
+                        $d['completed'] = true;
+                        $d['completed_at'] = now()->toIso8601String();
+                        $log->update([
+                            'status'  => 'success',
+                            'details' => $d,
+                        ]);
+                    });
+            } catch (\Throwable $e) {}
+
             // 5. Update Candidate Profile with newly submitted details
             try {
                 $userUpdateData = array_filter([

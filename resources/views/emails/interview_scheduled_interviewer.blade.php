@@ -108,7 +108,7 @@
         <!-- Footer -->
         <tr>
             <td style="background-color: #F8FAFC; padding: 18px 30px; border-top: 1px solid #E2E8F0; text-align: center; font-size: 12px; color: #94A3B8;">
-                <p style="margin: 0;">ATS Recruiter Automated Dispatch Notification</p>
+                <p style="margin: 0;">ATS TECHNOLOGY PVT LTD Automated Dispatch Notification</p>
             </td>
         </tr>
     </table>

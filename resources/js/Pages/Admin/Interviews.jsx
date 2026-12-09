@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import SidebarLayout from "@/Components/Admin/Layout/Sidebar";
 import ViewScrollIndicator from "@/Components/Common/ViewScrollIndicator";
-import { Head, usePage, useForm, router } from "@inertiajs/react";
+import { Head, usePage, useForm, router, Link } from "@inertiajs/react";
 import {
   Plus,
   CheckCircle2,
@@ -27,6 +27,10 @@ import {
   Filter,
   User,
   ShieldCheck,
+  Link2,
+  FileCheck2,
+  XCircle,
+  Lock,
 } from "lucide-react";
 
 const STATUS_CFG = {
@@ -37,10 +41,57 @@ const STATUS_CFG = {
   cancelled: { label: "Cancelled", color: "bg-gray-100 text-gray-500 border-gray-200" },
 };
 
+function getInterviewStatusRule(iv, target) {
+  const currentStatus = iv?.status || "scheduled";
+  const result = iv?.result || "pending";
+
+  if (currentStatus === target) {
+    return { allowed: false, isCurrent: true, reason: "Current status" };
+  }
+  if (result === "passed" || result === "failed") {
+    return { allowed: false, reason: `Locked — interview result already marked ${result}.` };
+  }
+  if (currentStatus === "cancelled") {
+    return { allowed: false, reason: "Cancelled interview is locked." };
+  }
+  if (currentStatus === "done") {
+    return { allowed: false, reason: "Interview marked Done — mark Pass or Fail above." };
+  }
+  if (currentStatus === "no_show") {
+    return ["rescheduled", "cancelled"].includes(target)
+      ? { allowed: true }
+      : { allowed: false, reason: "Candidate was No Show — only Rescheduled or Cancelled allowed." };
+  }
+  if (currentStatus === "rescheduled" && target === "scheduled") {
+    return { allowed: false, reason: "Cannot revert Rescheduled back to Scheduled." };
+  }
+  return { allowed: true };
+}
+
+function getInterviewResultRule(iv) {
+  const result = iv?.result || "pending";
+  const status = iv?.status || "scheduled";
+
+  if (result === "passed" || result === "failed") {
+    return {
+      locked: true,
+      reason: `Result finalized as ${result.toUpperCase()} — interview status & result are now locked.`,
+    };
+  }
+  if (status === "cancelled" || status === "no_show") {
+    return {
+      locked: true,
+      reason: `Cannot mark Pass/Fail when status is '${status.replace("_", " ")}'. Reschedule first if needed.`,
+    };
+  }
+  return { locked: false, reason: "" };
+}
+
 const MODE_ICON = { phone: Phone, video: Video, in_person: MapPin };
 
 export default function Interviews({ interviews = [], teamMembers = [], jobs = [], canViewAll = false, scope = "your", candidates = [] }) {
-  const { auth, flash } = usePage().props;
+  const { url, props } = usePage();
+  const { auth, flash } = props;
   const currentUser = auth?.admin;
   const permissions = currentUser?.permissions || [];
   const can = (permission) => currentUser?.role === "super_admin" || permissions.includes(permission);
@@ -50,21 +101,69 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null);
   const interviewDetailContentRef = useRef(null);
+  const lastDeepLinkRef = useRef("");
 
-  // Auto-scroll detail panel smoothly into view when interview is selected so view is 100% visible
+  // Auto-open the exact interview from notification deep link (?interview=uuid)
+  useEffect(() => {
+    if (typeof window === "undefined" || interviews.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get("interview");
+    const linkKey = `${url}::${window.location.search}`;
+    if (targetId && lastDeepLinkRef.current !== linkKey) {
+      const matched = interviews.find(
+        (i) => i.uuid === targetId || String(i.id) === String(targetId)
+      );
+      if (matched) {
+        lastDeepLinkRef.current = linkKey;
+        setStatusFilter("all");
+        setDateFilter("all");
+        setSelected(matched);
+      }
+    }
+  }, [url, interviews]);
+
+  // Immediate reload on incoming Admin notifications
+  useEffect(() => {
+    const onLiveSync = (e) => {
+      const detail = e?.detail;
+      if (!detail || detail.scope !== "admin") return;
+      if (Array.isArray(detail.notifications) && detail.notifications.length > 0) {
+        if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+        router.reload({
+          only: ["interviews"],
+          preserveScroll: true,
+          preserveState: true,
+        });
+      }
+    };
+    window.addEventListener("ats:live-sync", onLiveSync);
+    return () => window.removeEventListener("ats:live-sync", onLiveSync);
+  }, []);
+
+  // Auto-scroll split view & center selected interview card so list item and inspection panel align side-by-side
   useEffect(() => {
     if (selected && typeof window !== "undefined") {
       if (interviewDetailContentRef.current) {
         interviewDetailContentRef.current.scrollTop = 0;
       }
       requestAnimationFrame(() => {
-        const el = document.getElementById("admin-interview-detail-panel");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        const panel = document.getElementById("admin-interview-detail-panel");
+        const split = document.getElementById("admin-interviews-split-view");
+        if (window.innerWidth < 1024 && panel) {
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else if (split) {
+          split.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
       });
+      const timer = setTimeout(() => {
+        const cardEl = document.getElementById(`admin-interview-card-${selected.uuid}`);
+        if (cardEl) {
+          cardEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        }
+      }, 90);
+      return () => clearTimeout(timer);
     }
-  }, [selected?.uuid || selected?.id]);
+  }, [selected?.uuid]);
 
   // Real-time live interviews auto-refresh every 15s without losing scroll/state
   useEffect(() => {
@@ -83,7 +182,7 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
   // Keep selected interview updated when interviews reload
   useEffect(() => {
     if (selected) {
-      const refreshed = interviews.find((i) => (i.uuid && i.uuid === selected.uuid) || (i.id && i.id === selected.id));
+      const refreshed = interviews.find((i) => i.uuid === selected.uuid);
       if (refreshed) {
         setSelected(refreshed);
       }
@@ -92,6 +191,7 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
   const [scheduleModal, setScheduleModal] = useState(false);
   const [remarkText, setRemarkText] = useState("");
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [copiedDocLink, setCopiedDocLink] = useState(false);
 
   // Close inspection drawer or modal on Escape key press
   useEffect(() => {
@@ -159,12 +259,16 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
   const handleJobSelect = (job) => {
     const address = job.company_address || job.location || "";
     setData((prev) => {
+      const matchedCand = prev.candidatePhone
+        ? candidates.find((c) => (c.phone || "").replace(/\D/g, "").slice(-10) === prev.candidatePhone)
+        : null;
       const updated = {
         ...prev,
-        jobId: job.id,
+        jobId: job.uuid,
         jobTitle: job.title,
         company: job.company || "ATS Partner",
         companyAddress: address,
+        applicationId: matchedCand?.applied_applications?.[String(job.uuid)] || "",
       };
       if (prev.mode === "in_person") {
         updated.meetingLink = address;
@@ -173,22 +277,23 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
     });
     setJobSearch(`${job.title} (${job.company || "Client"})`);
     setJobDropdownOpen(false);
-    clearErrors("jobTitle");
+    clearErrors("jobTitle", "applicationId");
   };
 
   const handleCandidateSelect = (cand) => {
-    const digits = (cand.phone || "").replace(/\D/g, "").slice(0, 10);
+    const digits = (cand.phone || "").replace(/\D/g, "").slice(-10);
     setData((prev) => ({
       ...prev,
       candidateName: cand.name || "",
       candidatePhone: digits,
       candidateEmail: cand.email || "",
-      applicationId: cand.application_id || prev.applicationId || "",
+      applicationId: prev.jobId
+        ? cand.applied_applications?.[String(prev.jobId)] || ""
+        : cand.application_id || "",
     }));
     setCandidateSearch(`${cand.name} (${digits})`);
     setCandidateDropdownOpen(false);
-    clearErrors("candidateName");
-    clearErrors("candidatePhone");
+    clearErrors("candidateName", "candidatePhone", "applicationId");
   };
 
   const handleModeChange = (newMode) => {
@@ -207,7 +312,17 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
   // Strictly allow digits only (0-9) and limit to max 10 digits
   const handlePhoneChange = (e) => {
     const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 10);
-    setData("candidatePhone", digitsOnly);
+    setData((prev) => {
+      const matchedCand =
+        digitsOnly.length === 10 && prev.jobId
+          ? candidates.find((c) => (c.phone || "").replace(/\D/g, "").slice(-10) === digitsOnly)
+          : null;
+      return {
+        ...prev,
+        candidatePhone: digitsOnly,
+        applicationId: matchedCand?.applied_applications?.[String(prev.jobId)] || "",
+      };
+    });
 
     if (!digitsOnly) {
       setError("candidatePhone", "10-digit mobile number is required.");
@@ -283,6 +398,10 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
     clearErrors();
 
     let hasErr = false;
+    if (!data.jobId && !data.applicationId) {
+      setError("jobTitle", "Please select a job post first (Step 1).");
+      hasErr = true;
+    }
     if (!data.candidateName.trim()) {
       setError("candidateName", "Candidate name is required.");
       hasErr = true;
@@ -332,6 +451,38 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
         },
       }
     );
+  };
+
+  const updateResult = (uuid, result) => {
+    router.post(
+      route("admin.interviews.update-result", uuid),
+      { result },
+      {
+        preserveScroll: true,
+        onSuccess: (page) => {
+          const newUrl = page?.props?.flash?.document_upload_url;
+          if (selected?.uuid === uuid) {
+            setSelected((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    result,
+                    status: result === "pending" ? prev.status : "done",
+                    ...(newUrl ? { documentUploadUrl: newUrl } : {}),
+                  }
+                : null
+            );
+          }
+        },
+      }
+    );
+  };
+
+  const copyDocUrl = (url) => {
+    if (!url) return;
+    navigator.clipboard.writeText(url);
+    setCopiedDocLink(true);
+    setTimeout(() => setCopiedDocLink(false), 2000);
   };
 
   const saveRemark = (uuid, interestedVal = null) => {
@@ -409,7 +560,7 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
 
   return (
     <>
-      <Head title="Interview Scheduling - ATS Admin" />
+      <Head title="Interview Scheduling - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-25">
         {/* Flash Message & Instant WhatsApp Invite Link */}
@@ -528,6 +679,9 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
                       )}
                     </div>
                   )}
+                  {errors.jobTitle && (
+                    <p className="text-[11px] font-semibold text-red-600">{errors.jobTitle}</p>
+                  )}
                 </div>
 
                 {/* STEP 2: Select Candidate (Searchable List) */}
@@ -569,18 +723,18 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
                             );
                           })
                           .sort((a, b) => {
-                            const aApplied = data.jobId && a.applied_job_ids?.includes(Number(data.jobId));
-                            const bApplied = data.jobId && b.applied_job_ids?.includes(Number(data.jobId));
+                            const aApplied = data.jobId && a.applied_job_ids?.map(String).includes(String(data.jobId));
+                            const bApplied = data.jobId && b.applied_job_ids?.map(String).includes(String(data.jobId));
                             if (aApplied && !bApplied) return -1;
                             if (!aApplied && bApplied) return 1;
                             return 0;
                           })
                           .slice(0, 20)
                           .map((c) => {
-                            const isApplicant = data.jobId && c.applied_job_ids?.includes(Number(data.jobId));
+                            const isApplicant = data.jobId && c.applied_job_ids?.map(String).includes(String(data.jobId));
                             return (
                               <div
-                                key={c.id}
+                                key={c.uuid}
                                 onClick={() => handleCandidateSelect(c)}
                                 className={`p-2.5 hover:bg-indigo-50 cursor-pointer transition text-left flex items-center justify-between ${
                                   isApplicant ? "bg-emerald-50/50" : ""
@@ -606,6 +760,26 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
                       </div>
                     )}
                   </div>
+
+                  {/* Application Link Status Indicator */}
+                  {data.jobId && data.candidatePhone?.length === 10 && (
+                    data.applicationId ? (
+                      <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-[11px] font-semibold text-emerald-800 flex items-center gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        Candidate has applied for this job — Document Upload & Offer workflow will link automatically.
+                      </div>
+                    ) : (
+                      <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-[11px] font-semibold text-amber-800 flex items-center gap-2">
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        No Job Application found for this candidate & job. Candidate must apply first before interview scheduling.
+                      </div>
+                    )
+                  )}
+                  {errors.applicationId && (
+                    <p className="text-[11px] font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                      {errors.applicationId}
+                    </p>
+                  )}
 
                   {/* Candidate Auto-filled Preview and Manual Edit */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-white border border-indigo-100 rounded-xl p-3">
@@ -1045,12 +1219,12 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
         </div>
 
         {/* Main List and Details Drawer */}
-        <div className="flex flex-col lg:flex-row gap-5 items-start">
+        <div id="admin-interviews-split-view" className="flex flex-col-reverse lg:flex-row gap-5 items-start">
           {/* Interview List Cards (Independent Scroll in View Mode) */}
           <div
             className={`w-full min-w-0 ${
               selected
-                ? "hidden lg:block lg:w-1/2 xl:w-7/12 overflow-y-auto h-[calc(100vh-8rem)] max-h-[calc(100vh-8rem)] pr-2 [scrollbar-width:thin] space-y-3"
+                ? "hidden lg:block lg:w-1/2 xl:w-7/12 overflow-y-auto lg:h-[calc(100vh-11.5rem)] lg:max-h-[calc(100vh-11.5rem)] pr-2 [scrollbar-width:thin] space-y-3"
                 : "space-y-3.5"
             }`}
           >
@@ -1061,6 +1235,7 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
               return (
                 <div
                   key={iv.uuid}
+                  id={`admin-interview-card-${iv.uuid}`}
                   onClick={() => {
                     setSelected(iv);
                     setRemarkText(iv.remark || "");
@@ -1245,7 +1420,7 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
           {selected && (
             <div
               id="admin-interview-detail-panel"
-              className="w-full lg:w-1/2 xl:w-5/12 bg-white border-2 border-blue-400/80 rounded-3xl shadow-2xl shadow-blue-950/20 flex flex-col lg:sticky lg:top-3 h-[calc(100vh-8rem)] max-h-[calc(100vh-8rem)] z-20 overflow-hidden animate-in fade-in slide-in-from-right-4 duration-300 ease-out relative"
+              className="w-full lg:w-1/2 xl:w-5/12 bg-white border-2 border-blue-400/80 rounded-3xl shadow-2xl shadow-blue-950/20 flex flex-col lg:sticky lg:top-3 lg:h-[calc(100vh-11.5rem)] lg:max-h-[calc(100vh-11.5rem)] max-h-[80vh] z-20 overflow-hidden animate-in fade-in slide-in-from-right-4 duration-300 ease-out relative"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white shrink-0 z-10">
                 <div className="flex items-center gap-2.5 min-w-0 pr-2">
@@ -1437,27 +1612,156 @@ export default function Interviews({ interviews = [], teamMembers = [], jobs = [
                   </div>
                 )}
 
+                {/* Interview Result & Document Link Generation */}
+                {(can("status_interviews") || can("update_application_status")) && (() => {
+                  const resRule = getInterviewResultRule(selected);
+                  return (
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-extrabold text-emerald-950 uppercase tracking-wide flex items-center gap-1.5">
+                        <FileCheck2 className="w-4 h-4 text-emerald-600" />
+                        Interview Result &amp; Onboarding Link
+                      </p>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                          selected.result === "passed"
+                            ? "bg-emerald-600 text-white"
+                            : selected.result === "failed"
+                            ? "bg-red-600 text-white"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {selected.result || "pending"}
+                      </span>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={resRule.locked}
+                        title={resRule.reason || "Mark Passed & generate document link"}
+                        onClick={() => !resRule.locked && updateResult(selected.uuid, "passed")}
+                        className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition ${
+                          selected.result === "passed"
+                            ? "bg-emerald-600 text-white shadow-sm cursor-default"
+                            : resRule.locked
+                            ? "bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60"
+                            : "bg-white text-emerald-700 border border-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                        }`}
+                      >
+                        {resRule.locked && selected.result !== "passed" ? (
+                          <Lock className="w-3.5 h-3.5" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{selected.result === "passed" ? "Passed ✓" : "Pass & Generate Doc Link"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resRule.locked}
+                        title={resRule.reason || "Mark Failed"}
+                        onClick={() => !resRule.locked && updateResult(selected.uuid, "failed")}
+                        className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition ${
+                          selected.result === "failed"
+                            ? "bg-red-600 text-white shadow-sm cursor-default"
+                            : resRule.locked
+                            ? "bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed opacity-60"
+                            : "bg-white text-red-700 border border-red-200 hover:bg-red-50 cursor-pointer"
+                        }`}
+                      >
+                        {resRule.locked && selected.result !== "failed" ? (
+                          <Lock className="w-3.5 h-3.5" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5" />
+                        )}
+                        <span>{selected.result === "failed" ? "Failed" : "Fail"}</span>
+                      </button>
+                    </div>
+
+                    {resRule.locked && (
+                      <p className="text-[11px] font-semibold text-emerald-900/80 bg-white/80 border border-emerald-200/80 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+                        <Lock className="w-3 h-3 shrink-0 text-emerald-700" />
+                        <span>{resRule.reason}</span>
+                      </p>
+                    )}
+
+                    {selected.documentUploadUrl && (
+                      <div className="bg-white border border-emerald-200 rounded-xl p-2.5 space-y-2">
+                        <p className="text-[11px] font-bold text-emerald-900 flex items-center gap-1">
+                          <Link2 className="w-3.5 h-3.5 text-emerald-600" />
+                          Document Upload Link Ready:
+                        </p>
+                        <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px]">
+                          <span className="truncate flex-1 font-mono text-slate-700">
+                            {selected.documentUploadUrl}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyDocUrl(selected.documentUploadUrl)}
+                            className="px-2 py-0.5 bg-white border border-slate-300 rounded text-blue-700 font-bold cursor-pointer shrink-0"
+                          >
+                            {copiedDocLink ? "Copied ✓" : "Copy"}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <a
+                            href={`https://wa.me/91${(selected.candidatePhone || "").replace(/\D/g, "")}?text=${encodeURIComponent(
+                              `Congratulations ${selected.candidateName}! You have passed the interview for ${selected.jobTitle} at ${selected.company}.\n\nPlease upload your verification documents here to receive your Offer Letter:\n${selected.documentUploadUrl}`
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-green-600 text-white rounded-lg text-[11px] font-bold"
+                          >
+                            <MessageSquare className="w-3 h-3" /> Send Link via WhatsApp
+                          </a>
+                          <Link
+                            href="/admin/offer-letters"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold"
+                          >
+                            <FileCheck2 className="w-3 h-3" /> Verify Docs &amp; Offer Letters →
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  );
+                })()}
+
                 {/* Status Update */}
                 {can("status_interviews") && (
                   <div>
-                    <p className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">
-                      Update Status
-                    </p>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <p className="text-xs font-bold text-gray-700 uppercase tracking-wide">
+                        Update Status
+                      </p>
+                      <span className="text-[10px] font-semibold text-gray-400">
+                        Conditional lock
+                      </span>
+                    </div>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {Object.keys(STATUS_CFG).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => updateStatus(selected.uuid, s)}
-                          className={`text-xs py-2 rounded-xl font-bold border cursor-pointer transition ${
-                            selected.status === s
-                              ? STATUS_CFG[s].color + " ring-2 ring-blue-500 shadow-xs"
-                              : "border-gray-200 text-gray-600 hover:bg-gray-50"
-                          }`}
-                        >
-                          {STATUS_CFG[s].label}
-                        </button>
-                      ))}
+                      {Object.keys(STATUS_CFG).map((s) => {
+                        const rule = getInterviewStatusRule(selected, s);
+                        const isCurrent = selected.status === s;
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            disabled={!rule.allowed}
+                            title={rule.reason || `Set status to ${STATUS_CFG[s].label}`}
+                            onClick={() => rule.allowed && updateStatus(selected.uuid, s)}
+                            className={`text-xs py-2 rounded-xl font-bold border transition flex items-center justify-center gap-1 ${
+                              isCurrent
+                                ? STATUS_CFG[s].color + " ring-2 ring-blue-500 shadow-xs cursor-default"
+                                : rule.allowed
+                                ? "border-gray-200 text-gray-600 hover:bg-gray-50 cursor-pointer"
+                                : "border-gray-100 bg-gray-100/70 text-gray-400 opacity-60 cursor-not-allowed"
+                            }`}
+                          >
+                            {!isCurrent && !rule.allowed && <Lock className="w-3 h-3 shrink-0" />}
+                            <span>{STATUS_CFG[s].label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

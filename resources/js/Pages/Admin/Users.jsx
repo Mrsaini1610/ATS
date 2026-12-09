@@ -23,6 +23,9 @@ import {
   Building2,
   Mail,
   UserCheck,
+  Tag,
+  Upload,
+  AlertCircle,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { updateAdminField } from "@/Components/Admin/liveValidation";
@@ -327,11 +330,12 @@ const QUALIFICATIONS = [
   "Other Qualification",
 ];
 
-export default function Users({ users = [], categories = [], canViewAll = false, scope = "your" }) {
+export default function Users({ users = [], categories = [], referralAdmins = [], canViewAll = false, scope = "your" }) {
   const { auth, flash } = usePage().props;
   const admin = auth?.admin;
   const permissions = admin?.permissions || [];
   const can = (permission) => admin?.role === "super_admin" || permissions.includes(permission);
+  const canManageReferrals = can("manage_referrals");
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -339,20 +343,30 @@ export default function Users({ users = [], categories = [], canViewAll = false,
   const [selectedUser, setSelectedUser] = useState(null);
   const userDetailContentRef = useRef(null);
 
-  // Auto-scroll detail panel smoothly into view when candidate is selected so view is 100% visible
+  // Auto-scroll split view & center selected candidate card so list card and inspection panel align side-by-side
   useEffect(() => {
     if (selectedUser && typeof window !== "undefined") {
       if (userDetailContentRef.current) {
         userDetailContentRef.current.scrollTop = 0;
       }
       requestAnimationFrame(() => {
-        const el = document.getElementById("admin-user-detail-panel");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        const panel = document.getElementById("admin-user-detail-panel");
+        const split = document.getElementById("admin-users-split-view");
+        if (window.innerWidth < 1024 && panel) {
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else if (split) {
+          split.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
       });
+      const timer = setTimeout(() => {
+        const cardEl = document.getElementById(`admin-user-card-${selectedUser.uuid}`);
+        if (cardEl) {
+          cardEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        }
+      }, 90);
+      return () => clearTimeout(timer);
     }
-  }, [selectedUser?.uuid || selectedUser?.id]);
+  }, [selectedUser?.uuid]);
 
   // Real-time live candidates auto-refresh every 15s without losing scroll/state
   useEffect(() => {
@@ -378,7 +392,28 @@ export default function Users({ users = [], categories = [], canViewAll = false,
     }
   }, [users]);
   const [addModal, setAddModal] = useState(false);
+  const [bulkModal, setBulkModal] = useState(false);
+  const [bulkFileName, setBulkFileName] = useState("");
+  const [bulkRows, setBulkRows] = useState([]);
+  const [bulkParseError, setBulkParseError] = useState("");
+  const [bulkUploading, setBulkUploading] = useState(false);
+  const [skipInvalidRows, setSkipInvalidRows] = useState(true);
+  const [bulkServerResult, setBulkServerResult] = useState(null);
+  const bulkFileInputRef = useRef(null);
   const [viewFormat, setViewFormat] = useState("table"); // 'table' | 'cards'
+  const [referralTargetAdminId, setReferralTargetAdminId] = useState("");
+  const [referralCodeInput, setReferralCodeInput] = useState("");
+  const [savingReferral, setSavingReferral] = useState(false);
+  const [referralError, setReferralError] = useState("");
+  const [referralModalUser, setReferralModalUser] = useState(null);
+
+  useEffect(() => {
+    if (selectedUser) {
+      setReferralTargetAdminId(selectedUser.referredByAdminId ? String(selectedUser.referredByAdminId) : "");
+      setReferralCodeInput(selectedUser.referralCodeUsed || "");
+      setReferralError("");
+    }
+  }, [selectedUser?.uuid, selectedUser?.referredByAdminId, selectedUser?.referralCodeUsed]);
 
   const { data, setData, post, processing, reset, errors, clearErrors, setError, transform } = useForm({
     name: "",
@@ -396,6 +431,8 @@ export default function Users({ users = [], categories = [], canViewAll = false,
     jobTitle: "",
     experience: "Fresher",
     category: "",
+    referred_by_admin_id: "",
+    referral_code: "",
   });
 
   // Maximum DOB (candidates must be at least 14 years old)
@@ -476,6 +513,8 @@ export default function Users({ users = [], categories = [], canViewAll = false,
       jobTitle: "",
       experience: "Fresher",
       category: "",
+      referred_by_admin_id: "",
+      referral_code: "",
     });
     setAddModal(true);
   };
@@ -537,6 +576,8 @@ export default function Users({ users = [], categories = [], canViewAll = false,
       jobTitle: formData.jobTitle?.trim() || null,
       category: formData.category || null,
       experience: formData.experience || null,
+      referred_by_admin_id: formData.referred_by_admin_id || null,
+      referral_code: formData.referral_code?.trim().toUpperCase() || null,
     }));
 
     post(route("admin.users.store"), {
@@ -558,15 +599,42 @@ export default function Users({ users = [], categories = [], canViewAll = false,
     });
   };
 
-  // Auto-scroll detail panel smoothly into view when candidate is selected
-  useEffect(() => {
-    if (selectedUser) {
-      const el = document.getElementById("admin-user-detail-panel");
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
+  const openReferralModal = (user) => {
+    setReferralModalUser(user);
+    setReferralTargetAdminId(user?.referredByAdminId ? String(user.referredByAdminId) : "");
+    setReferralCodeInput(user?.referralCodeUsed || "");
+    setReferralError("");
+  };
+
+  const handleAssignReferral = (clear = false, targetUser = null) => {
+    const candidate = targetUser || referralModalUser || selectedUser;
+    if (!candidate || savingReferral) return;
+    setReferralError("");
+    if (!clear && !referralTargetAdminId && !referralCodeInput.trim()) {
+      setReferralError("Select an Admin / Team Member or enter a valid Referral Code.");
+      return;
     }
-  }, [selectedUser?.uuid]);
+    setSavingReferral(true);
+    router.post(
+      route("admin.users.update-referral", candidate.uuid),
+      clear
+        ? { clear: true }
+        : {
+          referred_by_admin_id: referralTargetAdminId || null,
+          referral_code: referralCodeInput.trim().toUpperCase() || null,
+        },
+      {
+        preserveScroll: true,
+        onSuccess: () => {
+          setReferralModalUser(null);
+        },
+        onFinish: () => setSavingReferral(false),
+        onError: (errs) => {
+          setReferralError(errs?.referral_code || errs?.referred_by_admin_id || "Unable to update referral code.");
+        },
+      }
+    );
+  };
 
   // Export filtered candidates to Excel (.xlsx)
   const handleExportExcel = () => {
@@ -592,6 +660,9 @@ export default function Users({ users = [], categories = [], canViewAll = false,
       "Status": (u.status || "active").toUpperCase(),
       "Joined Date": u.registeredAt || "—",
       "Applied Jobs": u.appliedCount ?? 0,
+      "Referral Code Used": u.referralCodeUsed || "—",
+      "Referred By": u.referredByAdminName || "—",
+      "Referral Filled By": u.referralFilledByName || (u.referredByAdminName ? "Candidate / Self" : "—"),
       "Web Last Active": u.webLastActive || "—",
       "App Last Active": u.appLastActive || "—",
     }));
@@ -603,6 +674,332 @@ export default function Users({ users = [], categories = [], canViewAll = false,
     const filterSuffix = platformFilter !== "all" ? `_${platformFilter}` : "_all";
     const fileName = `ATS_Candidates${filterSuffix}_${new Date().toISOString().slice(0, 10)}.xlsx`;
     XLSX.writeFile(wb, fileName);
+  };
+
+  // --- Bulk Upload Template & Excel/CSV Parser ---
+  const openBulkModal = () => {
+    setBulkFileName("");
+    setBulkRows([]);
+    setBulkParseError("");
+    setBulkServerResult(null);
+    setSkipInvalidRows(true);
+    setBulkModal(true);
+  };
+
+  const closeBulkModal = () => {
+    setBulkModal(false);
+    setBulkParseError("");
+    if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
+  };
+
+  const downloadBulkExcelTemplate = () => {
+    const sampleCategory = categories?.[0]?.name || "IT / Software";
+    const headers = [
+      "Name *",
+      "Phone *",
+      "DOB (YYYY-MM-DD) *",
+      "Qualification *",
+      "State *",
+      "City *",
+      "Area *",
+      "Email",
+      "Job Title",
+      "Experience (Years)",
+      "Category",
+      "Skills (Comma Separated)",
+      ...(canManageReferrals ? ["Referral Code"] : []),
+    ];
+
+    const sampleRow1 = [
+      "Rahul Sharma",
+      "9876543210",
+      "1998-05-14",
+      "Graduate - B.Tech / B.E.",
+      "Rajasthan",
+      "Jaipur",
+      "Malviya Nagar",
+      "rahul.sharma@example.com",
+      "Software Developer",
+      "2",
+      sampleCategory,
+      "React, Laravel, SQL",
+      ...(canManageReferrals ? [admin?.referral_code || ""] : []),
+    ];
+
+    const sampleRow2 = [
+      "Priya Verma",
+      "9829012345",
+      "2001-11-22",
+      "12th Pass",
+      "Rajasthan",
+      "Jaipur",
+      "Vaishali Nagar",
+      "",
+      "Customer Support Executive",
+      "Fresher",
+      sampleCategory,
+      "Communication, MS Office",
+      ...(canManageReferrals ? [""] : []),
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet([headers, sampleRow1, sampleRow2]);
+    ws["!cols"] = [
+      { wch: 22 }, { wch: 15 }, { wch: 20 }, { wch: 26 },
+      { wch: 15 }, { wch: 15 }, { wch: 18 }, { wch: 26 },
+      { wch: 24 }, { wch: 18 }, { wch: 20 }, { wch: 26 },
+      ...(canManageReferrals ? [{ wch: 18 }] : []),
+    ];
+
+    const refSheetRows = [
+      ["ATS Bulk Candidate Upload — Instructions & Reference"],
+      ["1. Fields marked with * are mandatory: Name, 10-digit Phone, DOB (YYYY-MM-DD), Qualification, State, City, Area."],
+      ["2. Maximum 1000 candidates per upload batch. Duplicate phones or emails are safely skipped."],
+      ["3. Default password for bulk-created candidates is Password@123 (candidates can log in via Mobile OTP)."],
+      [],
+      ["Available Job Categories"],
+      ...(Array.isArray(categories) && categories.length > 0 ? categories.map((c) => [c.name]) : [["IT / Software"]]),
+    ];
+
+    if (canManageReferrals && Array.isArray(referralAdmins) && referralAdmins.length > 0) {
+      refSheetRows.push([], ["Active Referral Codes (Admin / Team Members)", "Role", "Referral Code"]);
+      referralAdmins.forEach((a) => {
+        refSheetRows.push([a.name, (a.role || "").replace("_", " "), a.referral_code || ""]);
+      });
+    }
+
+    const wsRef = XLSX.utils.aoa_to_sheet(refSheetRows);
+    wsRef["!cols"] = [{ wch: 48 }, { wch: 18 }, { wch: 22 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Candidates");
+    XLSX.utils.book_append_sheet(wb, wsRef, "Reference Guide");
+    XLSX.writeFile(wb, "ATS_Candidates_Bulk_Template.xlsx");
+  };
+
+  const normalizeBulkDateCell = (val) => {
+    if (val === null || val === undefined || val === "") return "";
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      const y = val.getFullYear();
+      const m = String(val.getMonth() + 1).padStart(2, "0");
+      const d = String(val.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+    if (typeof val === "number" && val > 1000 && val < 80000) {
+      const utc = new Date(Math.round((val - 25569) * 86400 * 1000));
+      if (!Number.isNaN(utc.getTime())) {
+        return utc.toISOString().slice(0, 10);
+      }
+    }
+    const str = String(val).trim();
+    const dmy = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmy) {
+      return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    }
+    return str;
+  };
+
+  const normalizeBulkPhoneCell = (val) => {
+    let digits = String(val ?? "").replace(/\D+/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+    if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+    return digits;
+  };
+
+  const mapBulkHeaderKey = (rawHeader) => {
+    const h = String(rawHeader || "").toLowerCase().replace(/\*/g, "").trim();
+    if (!h) return "";
+    if (h.includes("name") && !h.includes("user")) return "name";
+    if (h.includes("phone") || h.includes("mobile")) return "phone";
+    if (h.includes("dob") || h.includes("birth")) return "dob";
+    if (h.includes("qualif") || h.includes("educat")) return "qualification";
+    if (h === "state") return "state";
+    if (h === "city") return "city";
+    if (h === "area" || h.includes("local")) return "area";
+    if (h.includes("email")) return "email";
+    if (h.includes("title") || h.includes("role")) return "jobTitle";
+    if (h.includes("exp")) return "experience";
+    if (h.includes("cat")) return "category";
+    if (h.includes("skill")) return "skills";
+    if (h.includes("ref")) return "referral_code";
+    return h;
+  };
+
+  const handleBulkFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    setBulkParseError("");
+    setBulkServerResult(null);
+    if (!file) return;
+
+    setBulkFileName(file.name);
+    try {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: "array", cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      if (!firstSheetName) {
+        setBulkParseError("Uploaded file contains no worksheets.");
+        setBulkRows([]);
+        return;
+      }
+
+      const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheetName], { header: 1, defval: "" });
+      if (!matrix || matrix.length < 2) {
+        setBulkParseError("File has no candidate data rows below the header row.");
+        setBulkRows([]);
+        return;
+      }
+
+      const keys = matrix[0].map(mapBulkHeaderKey);
+      if (!keys.includes("name") || !keys.includes("phone")) {
+        setBulkParseError("Invalid template headers. Please download and use the sample template.");
+        setBulkRows([]);
+        return;
+      }
+
+      const existingPhones = new Set(users.map((u) => normalizeBulkPhoneCell(u.phone)).filter(Boolean));
+      const existingEmails = new Set(
+        users.map((u) => (u.email && u.email !== "—" ? u.email.toLowerCase().trim() : "")).filter(Boolean)
+      );
+      const validRefCodes = new Set(
+        referralAdmins.map((a) => String(a.referral_code || "").toUpperCase().trim()).filter(Boolean)
+      );
+      const seenPhones = new Set();
+      const seenEmails = new Set();
+
+      const parsed = [];
+      for (let i = 1; i < matrix.length; i++) {
+        const rawRow = matrix[i];
+        if (!Array.isArray(rawRow) || rawRow.every((cell) => String(cell ?? "").trim() === "")) {
+          continue;
+        }
+
+        const obj = { _row: i + 1 };
+        keys.forEach((k, colIdx) => {
+          if (k) obj[k] = rawRow[colIdx] ?? "";
+        });
+
+        const name = String(obj.name || "").trim();
+        const phone = normalizeBulkPhoneCell(obj.phone);
+        const dob = normalizeBulkDateCell(obj.dob);
+        const qualification = String(obj.qualification || "").trim();
+        const state = String(obj.state || "").trim();
+        const city = String(obj.city || "").trim();
+        const area = String(obj.area || "").trim();
+        const email = String(obj.email || "").trim();
+        const emailLower = email.toLowerCase();
+        const jobTitle = String(obj.jobTitle || "").trim();
+        const experience = String(obj.experience || "").trim();
+        const category = String(obj.category || "").trim();
+        const skills = String(obj.skills || "").trim();
+        const referral_code = String(obj.referral_code || "").toUpperCase().trim();
+
+        const issues = [];
+        if (!name) issues.push("Missing Name");
+        if (!/^\d{10}$/.test(phone)) issues.push("Invalid 10-digit Phone");
+        else if (existingPhones.has(phone)) issues.push("Phone already exists");
+        else if (seenPhones.has(phone)) issues.push("Duplicate Phone in file");
+
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || dob > maxDobString) {
+          issues.push("Invalid DOB / Age < 14");
+        }
+        if (!qualification) issues.push("Missing Qualification");
+        if (!state) issues.push("Missing State");
+        if (!city) issues.push("Missing City");
+        if (!area) issues.push("Missing Area");
+
+        if (email) {
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) issues.push("Invalid Email");
+          else if (existingEmails.has(emailLower)) issues.push("Email already exists");
+          else if (seenEmails.has(emailLower)) issues.push("Duplicate Email in file");
+        }
+
+        if (canManageReferrals && referral_code && !validRefCodes.has(referral_code)) {
+          issues.push(`Unknown Referral '${referral_code}'`);
+        }
+
+        if (/^\d{10}$/.test(phone)) seenPhones.add(phone);
+        if (emailLower) seenEmails.add(emailLower);
+
+        parsed.push({
+          _row: i + 1,
+          name,
+          phone,
+          dob,
+          qualification,
+          state,
+          city,
+          area,
+          email,
+          jobTitle,
+          experience,
+          category,
+          skills,
+          referral_code: canManageReferrals ? referral_code : "",
+          _valid: issues.length === 0,
+          _issues: issues,
+        });
+      }
+
+      if (parsed.length === 0) {
+        setBulkParseError("No non-empty candidate rows found in the sheet.");
+        setBulkRows([]);
+        return;
+      }
+
+      if (parsed.length > 1000) {
+        setBulkParseError(`File contains ${parsed.length} rows. Please upload at most 1000 candidates per batch.`);
+      }
+
+      setBulkRows(parsed);
+    } catch (err) {
+      setBulkParseError("Unable to read file. Please upload a valid .xlsx, .xls, or .csv file.");
+      setBulkRows([]);
+    }
+  };
+
+  const bulkValidRows = useMemo(() => bulkRows.filter((r) => r._valid), [bulkRows]);
+  const bulkInvalidRows = useMemo(() => bulkRows.filter((r) => !r._valid), [bulkRows]);
+
+  const handleBulkUploadSubmit = () => {
+    const rowsToSend = (skipInvalidRows ? bulkValidRows : bulkRows).slice(0, 1000);
+    if (rowsToSend.length === 0 || bulkUploading) return;
+
+    setBulkUploading(true);
+    setBulkParseError("");
+    router.post(
+      route("admin.users.bulk-upload"),
+      { rows: rowsToSend },
+      {
+        preserveScroll: true,
+        onSuccess: (page) => {
+          const result = page?.props?.flash?.bulk_upload_result || null;
+          setBulkServerResult(result);
+          if (result && result.imported > 0) {
+            setBulkRows([]);
+            setBulkFileName("");
+            if (bulkFileInputRef.current) bulkFileInputRef.current.value = "";
+          }
+        },
+        onError: (errs) => {
+          setBulkParseError(errs?.rows || errs?.file || "Bulk upload failed. Please check the rows and try again.");
+        },
+        onFinish: () => setBulkUploading(false),
+      }
+    );
+  };
+
+  const downloadBulkErrorReport = (errorsList) => {
+    if (!Array.isArray(errorsList) || errorsList.length === 0) return;
+    const rows = errorsList.map((e) => ({
+      "Excel Row #": e.row ?? "—",
+      "Name": e.name ?? "—",
+      "Phone": e.phone ?? "—",
+      "Reason Skipped": e.reason ?? "—",
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 16 }, { wch: 48 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Skipped Rows");
+    XLSX.writeFile(wb, `ATS_Bulk_Skipped_Rows_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const filtered = users.filter((u) => {
@@ -629,12 +1026,320 @@ export default function Users({ users = [], categories = [], canViewAll = false,
 
   return (
     <>
-      <Head title="Registered Candidates - ATS Admin" />
+      <Head title="Registered Candidates - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6 pb-25">
         {flash?.success && (
           <div className="mb-5 flex items-center gap-2 bg-gray-900 text-white px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium">
-            <CheckCircle2 className="w-4 h-4 text-green-400" /> {flash.success}
+            <CheckCircle2 className="w-4 h-4 text-green-400 shrink-0" /> {flash.success}
+          </div>
+        )}
+
+        {flash?.error && (
+          <div className="mb-5 flex items-center gap-2 bg-red-600 text-white px-4 py-2.5 rounded-xl shadow-xl text-sm font-medium">
+            <AlertCircle className="w-4 h-4 text-white shrink-0" /> {flash.error}
+          </div>
+        )}
+
+        {/* Bulk Upload Candidates Modal */}
+        {bulkModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-3 sm:px-4 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl p-5 sm:p-6 w-full max-w-3xl shadow-2xl border border-gray-100 max-h-[92vh] overflow-y-auto [scrollbar-width:thin]">
+              <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                    <Upload className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-base">Bulk Upload Candidates</h3>
+                    <p className="text-xs text-gray-500">Download template, fill candidate details, and upload (.xlsx, .xls, or .csv)</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeBulkModal}
+                  className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg cursor-pointer transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Step 1: Download Sample Template */}
+              <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-xl mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-indigo-900">Step 1: Download Sample Template</p>
+                  <p className="text-[11px] text-indigo-700 mt-0.5 leading-snug">
+                    Required: Name, 10-digit Phone, DOB (YYYY-MM-DD), Qualification, State, City, Area. Optional: Email, Job Title, Experience, Category, Skills{canManageReferrals ? ", Referral Code" : ""}.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={downloadBulkExcelTemplate}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Excel Template (.xlsx)
+                  </button>
+                  <a
+                    href={route("admin.users.bulk-template")}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold cursor-pointer transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV (.csv)
+                  </a>
+                </div>
+              </div>
+
+              {/* Step 2: File Picker */}
+              <div className="mb-4">
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Step 2: Select Filled Excel / CSV File
+                </label>
+                <div
+                  onClick={() => bulkFileInputRef.current?.click()}
+                  className="border-2 border-dashed border-gray-300 hover:border-indigo-400 bg-gray-50/70 hover:bg-indigo-50/30 rounded-xl p-5 text-center cursor-pointer transition"
+                >
+                  <input
+                    ref={bulkFileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleBulkFileChange}
+                    className="hidden"
+                  />
+                  <FileSpreadsheet className="w-8 h-8 text-indigo-500 mx-auto mb-1.5" />
+                  <p className="text-xs font-bold text-gray-800">
+                    {bulkFileName ? `Selected: ${bulkFileName}` : "Click to choose .xlsx, .xls, or .csv file"}
+                  </p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">Maximum 1000 candidates per upload</p>
+                </div>
+              </div>
+
+              {bulkParseError && (
+                <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{bulkParseError}</span>
+                </div>
+              )}
+
+              {/* Server Upload Result Banner */}
+              {bulkServerResult && (
+                <div className={`mb-4 p-3.5 rounded-xl border ${bulkServerResult.imported > 0 ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200"}`}>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-gray-900">
+                      Upload Summary: <span className="text-emerald-700">{bulkServerResult.imported} Imported</span> · <span className="text-red-600">{bulkServerResult.skipped} Skipped</span> (out of {bulkServerResult.total})
+                    </div>
+                    {bulkServerResult.errors?.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => downloadBulkErrorReport(bulkServerResult.errors)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg text-[11px] font-bold text-gray-700 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" /> Download Skipped Report
+                      </button>
+                    )}
+                  </div>
+                  {bulkServerResult.errors?.length > 0 && (
+                    <div className="mt-2 max-h-28 overflow-y-auto text-[11px] text-gray-700 space-y-1 border-t border-gray-200/70 pt-2">
+                      {bulkServerResult.errors.slice(0, 10).map((err, i) => (
+                        <p key={i}>Row {err.row} ({err.name} / {err.phone}): <span className="text-red-600 font-medium">{err.reason}</span></p>
+                      ))}
+                      {bulkServerResult.errors.length > 10 && (
+                        <p className="text-gray-500 italic">+{bulkServerResult.errors.length - 10} more — download report for full list.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Live Preview Table */}
+              {bulkRows.length > 0 && (
+                <div className="mb-4 border border-gray-200 rounded-xl overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 font-bold">
+                      <span className="text-gray-700">Parsed: {bulkRows.length}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">{bulkValidRows.length} Ready</span>
+                      {bulkInvalidRows.length > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700">{bulkInvalidRows.length} Duplicate / Issues</span>
+                      )}
+                    </div>
+                    {bulkInvalidRows.length > 0 && (
+                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={skipInvalidRows}
+                          onChange={(e) => setSkipInvalidRows(e.target.checked)}
+                          className="rounded border-gray-300 text-indigo-600"
+                        />
+                        Auto-skip invalid/duplicate rows
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="max-h-56 overflow-auto [scrollbar-width:thin]">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead className="bg-slate-100 text-gray-600 uppercase sticky top-0">
+                        <tr>
+                          <th className="py-2 px-2.5">#</th>
+                          <th className="py-2 px-2.5">Name</th>
+                          <th className="py-2 px-2.5">Phone</th>
+                          <th className="py-2 px-2.5">DOB</th>
+                          <th className="py-2 px-2.5">City / Area</th>
+                          {canManageReferrals && <th className="py-2 px-2.5">Referral</th>}
+                          <th className="py-2 px-2.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {bulkRows.slice(0, 100).map((r) => (
+                          <tr key={r._row} className={r._valid ? "bg-white" : "bg-red-50/50"}>
+                            <td className="py-1.5 px-2.5 text-gray-400">{r._row}</td>
+                            <td className="py-1.5 px-2.5 font-semibold text-gray-900">{r.name || "—"}</td>
+                            <td className="py-1.5 px-2.5 font-mono text-gray-700">{r.phone || "—"}</td>
+                            <td className="py-1.5 px-2.5 text-gray-600">{r.dob || "—"}</td>
+                            <td className="py-1.5 px-2.5 text-gray-600">{[r.area, r.city].filter(Boolean).join(", ") || "—"}</td>
+                            {canManageReferrals && (
+                              <td className="py-1.5 px-2.5 font-mono text-indigo-700">{r.referral_code || "—"}</td>
+                            )}
+                            <td className="py-1.5 px-2.5">
+                              {r._valid ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                                  Ready
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-red-50 text-red-700 font-semibold border border-red-200" title={r._issues.join("; ")}>
+                                  {r._issues[0]}{r._issues.length > 1 ? ` (+${r._issues.length - 1})` : ""}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {bulkRows.length > 100 && (
+                      <p className="text-[11px] text-center text-gray-400 py-2 bg-gray-50 border-t border-gray-100">
+                        Showing first 100 rows of {bulkRows.length} parsed rows.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={closeBulkModal}
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50 cursor-pointer font-medium transition"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkUploading || (skipInvalidRows ? bulkValidRows.length === 0 : bulkRows.length === 0) || bulkRows.length > 1000}
+                  onClick={handleBulkUploadSubmit}
+                  className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold disabled:opacity-50 cursor-pointer shadow-md shadow-indigo-600/30 transition"
+                >
+                  {bulkUploading
+                    ? "Uploading Candidates..."
+                    : `Upload ${skipInvalidRows ? bulkValidRows.length : bulkRows.length} Candidate(s)`}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Dedicated Update Referral Code Modal (Backend-only separate option) */}
+        {referralModalUser && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-3 sm:px-4 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl p-5 sm:p-6 w-full max-w-md shadow-2xl border border-gray-100">
+              <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                    <Tag className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-sm">Update Candidate Referral Code</h3>
+                    <p className="text-[11px] text-gray-500">{referralModalUser.name} ({referralModalUser.phone})</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReferralModalUser(null)}
+                  className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg cursor-pointer transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Select Admin / Team Member
+                  </label>
+                  <select
+                    value={referralTargetAdminId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setReferralTargetAdminId(id);
+                      const chosen = referralAdmins.find((a) => String(a.uuid) === String(id));
+                      setReferralCodeInput(chosen?.referral_code || "");
+                      setReferralError("");
+                    }}
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">-- Select Admin / Team Member --</option>
+                    {referralAdmins.map((a) => (
+                      <option key={a.uuid} value={a.uuid}>
+                        {a.name} ({(a.role || "").replace("_", " ")}) — {a.referral_code || "No Code"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Referral Code
+                  </label>
+                  <input
+                    type="text"
+                    value={referralCodeInput}
+                    onChange={(e) => {
+                      const code = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+                      setReferralCodeInput(code);
+                      const matched = referralAdmins.find((a) => (a.referral_code || "").toUpperCase() === code);
+                      if (matched) setReferralTargetAdminId(String(matched.uuid));
+                      setReferralError("");
+                    }}
+                    placeholder="e.g. ATS-MONU01"
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-xs font-mono uppercase bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                {referralError && (
+                  <p className="text-xs text-red-600 font-semibold">{referralError}</p>
+                )}
+
+                <div className="flex gap-2 pt-2 border-t border-gray-100">
+                  <button
+                    type="button"
+                    disabled={savingReferral}
+                    onClick={() => handleAssignReferral(false, referralModalUser)}
+                    className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer transition disabled:opacity-50"
+                  >
+                    {savingReferral ? "Updating..." : "Update Referral Code"}
+                  </button>
+                  {referralModalUser.referredByAdminId && (
+                    <button
+                      type="button"
+                      disabled={savingReferral}
+                      onClick={() => handleAssignReferral(true, referralModalUser)}
+                      className="px-3.5 py-2.5 rounded-xl text-xs font-bold border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer transition disabled:opacity-50"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -968,11 +1673,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                 <button
                   type="button"
                   onClick={() => setViewFormat("table")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    viewFormat === "table"
-                      ? "bg-white text-gray-900 shadow-2xs"
-                      : "text-gray-500 hover:text-gray-900"
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${viewFormat === "table"
+                    ? "bg-white text-gray-900 shadow-2xs"
+                    : "text-gray-500 hover:text-gray-900"
+                    }`}
                   title="Table View"
                 >
                   <List className="w-3.5 h-3.5" />
@@ -981,11 +1685,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                 <button
                   type="button"
                   onClick={() => setViewFormat("cards")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    viewFormat === "cards"
-                      ? "bg-white text-gray-900 shadow-2xs"
-                      : "text-gray-500 hover:text-gray-900"
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${viewFormat === "cards"
+                    ? "bg-white text-gray-900 shadow-2xs"
+                    : "text-gray-500 hover:text-gray-900"
+                    }`}
                   title="Card View"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
@@ -1006,14 +1709,25 @@ export default function Users({ users = [], categories = [], canViewAll = false,
             </button>
 
             {can("add_users") && (
-              <button
-                type="button"
-                onClick={openAddModal}
-                className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/30 transition cursor-pointer shrink-0"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Add User</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={openBulkModal}
+                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md shadow-indigo-600/25 transition cursor-pointer shrink-0"
+                  title="Bulk upload multiple candidates using Excel / CSV template"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Bulk Upload</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openAddModal}
+                  className="flex items-center justify-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-md shadow-blue-600/30 transition cursor-pointer shrink-0"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Add User</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1024,18 +1738,16 @@ export default function Users({ users = [], categories = [], canViewAll = false,
             <button
               type="button"
               onClick={() => router.get(route("admin.users.index"), { scope: "all" }, { preserveState: true, preserveScroll: true })}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                scope === "all" ? "bg-white text-gray-900 shadow-xs" : "text-gray-500 hover:text-gray-900"
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${scope === "all" ? "bg-white text-gray-900 shadow-xs" : "text-gray-500 hover:text-gray-900"
+                }`}
             >
               All Candidates
             </button>
             <button
               type="button"
               onClick={() => router.get(route("admin.users.index"), { scope: "your" }, { preserveState: true, preserveScroll: true })}
-              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                scope === "your" ? "bg-white text-gray-900 shadow-xs" : "text-gray-500 hover:text-gray-900"
-              }`}
+              className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${scope === "your" ? "bg-white text-gray-900 shadow-xs" : "text-gray-500 hover:text-gray-900"
+                }`}
             >
               Your Candidates
             </button>
@@ -1062,11 +1774,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                   type="button"
                   key={s}
                   onClick={() => setStatusFilter(s)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold capitalize transition-all border cursor-pointer shrink-0 ${
-                    statusFilter === s
-                      ? "bg-gray-900 text-white border-gray-900 shadow-xs"
-                      : "bg-white text-gray-600 border-gray-200 hover:border-gray-300"
-                  }`}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold capitalize transition-all border cursor-pointer shrink-0 ${statusFilter === s
+                    ? "bg-gray-900 text-white border-gray-900 shadow-xs"
+                    : "bg-white text-gray-600 border-gray-200 hover:border-gray-300"
+                    }`}
                 >
                   {s}
                 </button>
@@ -1092,18 +1803,16 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                   type="button"
                   key={p.id}
                   onClick={() => setPlatformFilter(p.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border cursor-pointer shrink-0 ${
-                    isActive
-                      ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                      : "bg-white text-gray-700 border-gray-200 hover:border-gray-300 hover:bg-gray-50"
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border cursor-pointer shrink-0 ${isActive
+                    ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                    : "bg-white text-gray-700 border-gray-200 hover:border-gray-300 hover:bg-gray-50"
+                    }`}
                 >
                   {IconComp && <IconComp className={`w-3.5 h-3.5 ${isActive ? "text-white" : p.color}`} />}
                   <span>{p.label}</span>
                   <span
-                    className={`ml-1 text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
-                      isActive ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
-                    }`}
+                    className={`ml-1 text-[11px] px-1.5 py-0.2 rounded-full font-bold ${isActive ? "bg-white/20 text-white" : "bg-gray-100 text-gray-600"
+                      }`}
                   >
                     {p.count}
                   </span>
@@ -1113,16 +1822,15 @@ export default function Users({ users = [], categories = [], canViewAll = false,
           </div>
         </div>
 
-        <div className="flex flex-col lg:flex-row gap-5 items-start">
+        <div id="admin-users-split-view" className="flex flex-col-reverse lg:flex-row gap-5 items-start">
           {/* Candidates List / Cards (Left Side - Independent Scroll in View Mode) */}
           <div
-            className={`w-full ${
-              selectedUser
-                ? "lg:w-1/2 xl:w-7/12 overflow-y-auto h-[calc(100vh-8rem)] max-h-[calc(100vh-8rem)] pr-2 [scrollbar-width:thin] space-y-3"
-                : viewFormat === "cards"
+            className={`w-full ${selectedUser
+              ? "lg:w-1/2 xl:w-7/12 overflow-y-auto lg:h-[calc(100vh-11.5rem)] lg:max-h-[calc(100vh-11.5rem)] max-h-[65vh] pr-2 [scrollbar-width:thin] space-y-3"
+              : viewFormat === "cards"
                 ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
                 : "flex-1 min-w-0"
-            } transition-all duration-300 ease-out`}
+              } transition-all duration-300 ease-out`}
           >
             {/* View Mode: Render cards when inspecting or when Card View is chosen */}
             {selectedUser || viewFormat === "cards" ? (
@@ -1142,12 +1850,12 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                   return (
                     <div
                       key={user.uuid}
+                      id={`admin-user-card-${user.uuid}`}
                       onClick={() => setSelectedUser(user)}
-                      className={`bg-white border rounded-2xl p-4 cursor-pointer hover:shadow-md transition-all overflow-hidden break-words min-w-0 ${
-                        isSelected
-                          ? "border-blue-500 ring-2 ring-blue-500/20 bg-blue-50/40 shadow-sm"
-                          : "border-gray-200/90 hover:border-blue-300"
-                      }`}
+                      className={`bg-white border rounded-2xl p-4 cursor-pointer hover:shadow-md transition-all overflow-hidden break-words min-w-0 ${isSelected
+                        ? "border-blue-500 ring-2 ring-blue-500/20 bg-blue-50/40 shadow-sm"
+                        : "border-gray-200/90 hover:border-blue-300"
+                        }`}
                     >
                       <div className="flex items-start justify-between gap-3 mb-2.5">
                         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1185,11 +1893,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
 
                         <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                           <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${
-                              user.status === "active"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-gray-100 text-gray-500 border border-gray-200"
-                            }`}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${user.status === "active"
+                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : "bg-gray-100 text-gray-500 border border-gray-200"
+                              }`}
                           >
                             {user.status}
                           </span>
@@ -1265,6 +1972,12 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                         </div>
 
                         <div className="flex items-center gap-2">
+                          {user.referralCodeUsed && (
+                            <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-md inline-flex items-center gap-1">
+                              <Tag className="w-2.5 h-2.5 shrink-0" />
+                              {user.referralCodeUsed}
+                            </span>
+                          )}
                           <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-100 px-2 py-0.5 rounded-md">
                             {user.appliedCount ?? 0} applied
                           </span>
@@ -1334,6 +2047,12 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                                   <p className="text-[10px] text-gray-400 truncate mt-0.5">
                                     Joined {user.registeredAt}
                                   </p>
+                                  {user.referralCodeUsed && (
+                                    <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                      <Tag className="w-2.5 h-2.5 shrink-0" />
+                                      {user.referralCodeUsed}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </td>
@@ -1413,11 +2132,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                             {/* Status */}
                             <td className="py-2.5 px-2 whitespace-nowrap text-center align-middle">
                               <span
-                                className={`text-[10px] px-2 py-0.5 rounded-full font-bold capitalize ${
-                                  user.status === "active"
-                                    ? "bg-green-50 text-green-700 border border-green-200"
-                                    : "bg-gray-100 text-gray-500 border border-gray-200"
-                                }`}
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-bold capitalize ${user.status === "active"
+                                  ? "bg-green-50 text-green-700 border border-green-200"
+                                  : "bg-gray-100 text-gray-500 border border-gray-200"
+                                  }`}
                               >
                                 {user.status}
                               </span>
@@ -1456,6 +2174,16 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                                     </a>
                                   </>
                                 )}
+                                {canManageReferrals && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReferralModal(user)}
+                                    className="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg transition cursor-pointer"
+                                    title="Update Referral Code"
+                                  >
+                                    <Tag className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setSelectedUser(user)}
@@ -1487,7 +2215,7 @@ export default function Users({ users = [], categories = [], canViewAll = false,
           {selectedUser && (
             <div
               id="admin-user-detail-panel"
-              className="w-full lg:w-1/2 xl:w-5/12 shrink-0 bg-white border-2 border-blue-400/80 rounded-3xl overflow-hidden flex flex-col lg:sticky lg:top-3 h-[calc(100vh-8rem)] max-h-[calc(100vh-8rem)] shadow-2xl shadow-blue-950/20 z-20 relative"
+              className="w-full lg:w-1/2 xl:w-5/12 shrink-0 bg-white border-2 border-blue-400/80 rounded-3xl overflow-hidden flex flex-col lg:sticky lg:top-3 lg:h-[calc(100vh-11.5rem)] lg:max-h-[calc(100vh-11.5rem)] max-h-[75vh] shadow-2xl shadow-blue-950/20 z-20 relative"
             >
               <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white shrink-0">
                 <div className="flex items-center gap-2">
@@ -1551,11 +2279,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
 
                   <div className="flex items-center justify-center gap-1.5 mt-1.5 flex-wrap">
                     <span
-                      className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
-                        selectedUser.status === "active"
-                          ? "bg-green-50 text-green-700"
-                          : "bg-gray-100 text-gray-500"
-                      }`}
+                      className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${selectedUser.status === "active"
+                        ? "bg-green-50 text-green-700"
+                        : "bg-gray-100 text-gray-500"
+                        }`}
                     >
                       {selectedUser.status}
                     </span>
@@ -1590,6 +2317,16 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                     { label: "Web Activity (WhatsApp)", val: selectedUser.presence?.web_last_seen || selectedUser.webLastActive || "Never active" },
                     { label: "App Activity (WhatsApp)", val: selectedUser.presence?.app_last_seen || selectedUser.appLastActive || "Never active" },
                     { label: "Applied Jobs", val: `${selectedUser.appliedCount ?? 0} jobs` },
+                    { label: "Referral Code Used", val: selectedUser.referralCodeUsed || "Not Used" },
+                    {
+                      label: "Referred By",
+                      val: selectedUser.referredByAdminName
+                        ? `${selectedUser.referredByAdminName} (${(selectedUser.referredByAdminRole || "").replace("_", " ")})`
+                        : "—",
+                    },
+                    ...(selectedUser.referralFilledByName
+                      ? [{ label: "Referral Filled By", val: selectedUser.referralFilledByName }]
+                      : []),
                     { label: "Joined", val: selectedUser.registeredAt },
                   ].map((r) => (
                     <div key={r.label} className="flex justify-between gap-2">
@@ -1598,6 +2335,74 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                     </div>
                   ))}
                 </div>
+
+                {canManageReferrals && (
+                  <div className="mt-4 pt-4 border-t border-gray-100">
+                    <p className="text-xs font-bold text-indigo-700 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5" />
+                      Fill / Update Referral Code
+                    </p>
+                    <p className="text-[11px] text-gray-500 mb-2.5 leading-snug">
+                      Assign or update referral attribution for this candidate under any Admin or Team Member.
+                    </p>
+                    <div className="space-y-2.5">
+                      <select
+                        value={referralTargetAdminId}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          setReferralTargetAdminId(id);
+                          const chosen = referralAdmins.find((a) => String(a.uuid) === String(id));
+                          setReferralCodeInput(chosen?.referral_code || "");
+                          setReferralError("");
+                        }}
+                        className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">-- Select Admin / Team Member --</option>
+                        {referralAdmins.map((a) => (
+                          <option key={a.uuid} value={a.uuid}>
+                            {a.name} ({(a.role || "").replace("_", " ")}) — {a.referral_code || "No Code"}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={referralCodeInput}
+                        onChange={(e) => {
+                          const code = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+                          setReferralCodeInput(code);
+                          const matched = referralAdmins.find((a) => (a.referral_code || "").toUpperCase() === code);
+                          if (matched) setReferralTargetAdminId(String(matched.uuid));
+                          setReferralError("");
+                        }}
+                        placeholder="Or enter referral code (e.g. ATS-MONU01)"
+                        className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs font-mono uppercase bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      {referralError && (
+                        <p className="text-[11px] text-red-600 font-semibold">{referralError}</p>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={savingReferral}
+                          onClick={() => handleAssignReferral(false)}
+                          className="flex-1 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer transition disabled:opacity-50"
+                        >
+                          {savingReferral ? "Saving..." : "Save Referral"}
+                        </button>
+                        {selectedUser.referredByAdminId && (
+                          <button
+                            type="button"
+                            disabled={savingReferral}
+                            onClick={() => handleAssignReferral(true)}
+                            className="px-3 py-2 rounded-xl text-xs font-bold border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer transition disabled:opacity-50"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {can("status_users") && (
@@ -1605,11 +2410,10 @@ export default function Users({ users = [], categories = [], canViewAll = false,
                   <button
                     type="button"
                     onClick={() => handleToggleStatus(selectedUser.uuid)}
-                    className={`w-full py-2.5 rounded-xl text-sm font-bold cursor-pointer transition ${
-                      selectedUser.status === "active"
-                        ? "bg-red-50 text-red-600 hover:bg-red-100"
-                        : "bg-green-50 text-green-700 hover:bg-green-100"
-                    }`}
+                    className={`w-full py-2.5 rounded-xl text-sm font-bold cursor-pointer transition ${selectedUser.status === "active"
+                      ? "bg-red-50 text-red-600 hover:bg-red-100"
+                      : "bg-green-50 text-green-700 hover:bg-green-100"
+                      }`}
                   >
                     {selectedUser.status === "active" ? "Deactivate User" : "Activate User"}
                   </button>

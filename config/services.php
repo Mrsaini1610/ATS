@@ -53,8 +53,13 @@ return [
     'google_maps' => [
         'key' => env('GOOGLE_MAPS_API_KEY'),
     ],
-    'firebase' => [
-        'api_key' => env('VITE_FIREBASE_API_KEY'),
+    'otp' => [
+        'provider' => env('OTP_PROVIDER', 'msg91'),
+    ],
+    'msg91' => [
+        'widget_id'  => env('MSG91_WIDGET_ID'),
+        'auth_key'   => env('MSG91_AUTH_KEY'),
+        'token_auth' => env('MSG91_TOKEN_AUTH'),
     ],
 
 ];

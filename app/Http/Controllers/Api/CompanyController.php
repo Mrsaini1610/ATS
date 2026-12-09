@@ -78,7 +78,7 @@ class CompanyController extends Controller
 
         // 5. Structure company data (jobs ko isse alag rakha gaya hai)
         $responseData = [
-            'id'                => $company->id,
+            'id'                => $company->uuid,
             'uuid'              => $company->uuid,
             'name'              => $company->name,
             'slug'              => $company->slug,

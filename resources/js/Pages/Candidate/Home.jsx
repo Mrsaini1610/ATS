@@ -9,6 +9,7 @@ import FeaturesSection from "@/Components/Home/FeaturesSection";
 import TopCompaniesSection from "@/Components/Home/TopCompaniesSection";
 import TrendingSkillsSection from "@/Components/Home/TrendingSkillsSection";
 import TestimonialsSection from "@/Components/Home/TestimonialsSection";
+import PartnersSection from "@/Components/Home/PartnersSection";
 import CTASection from "@/Components/Home/CTASection";
 import JobDetailModal from "@/Components/Candidate/JobDetailModal";
 import CandidateLoginModal from "@/Components/Candidate/CandidateLoginModal";
@@ -28,6 +29,7 @@ export default function Homepage() {
     topCompanies = [],
     trendingSkills = [],
     testimonials = [],
+    partners = [],
   } = usePage().props;
 
   const [selectedJob, setSelectedJob] = useState(null);
@@ -150,6 +152,9 @@ export default function Homepage() {
 
         {/* 6. Testimonials */}
         <TestimonialsSection testimonials={testimonials} />
+
+        {/* 6B. ATS Partners (Right after Loved by Job Seekers) */}
+        <PartnersSection partners={partners} />
 
         {/* 7. Call To Action Banner */}
         <CTASection user={activeUser || auth?.user} />

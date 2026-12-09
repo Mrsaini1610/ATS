@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Welcome to the ATS Team - Login Credentials</title>
+    <title>Welcome to ATS TECHNOLOGY PVT LTD - Login Credentials</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1E293B;">
     <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 600px; margin: 30px auto; background-color: #FFFFFF; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.08); border: 1px solid #E2E8F0;">
@@ -11,10 +11,10 @@
         <tr>
             <td align="center" style="background: linear-gradient(135deg, #1E1B4B 0%, #2563EB 50%, #4F46E5 100%); padding: 36px 30px; text-align: center;">
                 <div style="display: inline-block; background-color: rgba(255, 255, 255, 0.15); color: #E0E7FF; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; padding: 5px 14px; border-radius: 20px; margin-bottom: 12px; border: 1px solid rgba(255, 255, 255, 0.25);">
-                    💼 ATS Recruitment & Operations Portal
+                    💼 ATS TECHNOLOGY PVT LTD Recruitment &amp; Operations Portal
                 </div>
                 <div style="font-size: 26px; font-weight: 900; color: #FFFFFF; letter-spacing: -0.3px;">
-                    Welcome to the ATS Team! 🎉
+                    Welcome to ATS TECHNOLOGY PVT LTD! 🎉
                 </div>
                 <div style="font-size: 14px; color: #DBEAFE; margin-top: 6px; font-weight: 500;">
                     Your Official Administrative Login Credentials
@@ -94,9 +94,9 @@
                         ⚠️ Important Security Advisory
                     </div>
                     <ul style="margin: 0; padding-left: 18px; font-size: 12.5px; color: #78350F; line-height: 1.6;">
-                        <li>Please change your password immediately after your first login via the Admin Profile section.</li>
-                        <li>Keep your login credentials strictly confidential. Never share your password or OTP with anyone.</li>
-                        <li>Single active session enforcement is active. Logging in from another browser will log out earlier sessions.</li>
+                        <li><strong>Auto-Generated Temporary Password:</strong> When you log in for the first time with this password, you will be required to <strong>set a new password</strong> and then <strong>complete your profile</strong> before accessing the portal.</li>
+                        <li>Keep your login credentials strictly confidential. Never share your password with anyone.</li>
+                        <li>Only the Super Admin can reset staff/admin passwords if forgotten.</li>
                     </ul>
                 </div>
 

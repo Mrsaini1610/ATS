@@ -1,15 +1,7 @@
 
-// import { useState, useRef, useEffect } from "react";
 import { Link, router, usePage } from "@inertiajs/react";
 import HomepageLayout from "@/Layouts/HomepageLayout";
 import axios from "axios";
-
-import { auth } from "@/firebase";
-
-import {
-    RecaptchaVerifier,
-    signInWithPhoneNumber,
-} from "firebase/auth";
 
 import {
   Briefcase,
@@ -78,11 +70,11 @@ export default function CandidateLogin() {
     const jobId = params.get("job");
     const [step, setStep] = useState("phone");
     const [phone, setPhone] = useState("");
-    const [otp, setOtp] = useState(["", "", "", "", "", ""]);
+    const [otp, setOtp] = useState(["", "", "", ""]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
     const [resendTimer, setResendTimer] = useState(0);
-    const [confirmationResult, setConfirmationResult] = useState(null);
+    const [sessionId, setSessionId] = useState("");
     const otpRefs = useRef([]);
 
 
@@ -106,11 +98,11 @@ const handleSendOtp = async (e) => {
         const mobile = phone.replace(/\D/g, "");
 
         if (mobile.length !== 10) {
-            setError("Enter valid phone number");
+            setError("Please enter a valid 10-digit phone number");
             setLoading(false);
             return;
         }
-console.log("Phone sending =", mobile);
+
         // Database check
         const response = await axios.post(route("check.phone"), {
             phone: mobile,
@@ -122,47 +114,28 @@ console.log("Phone sending =", mobile);
             return;
         }
 
-        // Create Recaptcha only once
-        if (!window.recaptchaVerifier) {
-            window.recaptchaVerifier = new RecaptchaVerifier(
-                auth,
-                "recaptcha-container",
-                {
-                    size: "invisible",
-                }
-            );
+        const resp = await axios.post("/send-otp", {
+            phone: mobile,
+        });
 
-            await window.recaptchaVerifier.render();
+        if (resp.data.success) {
+            setSessionId(resp.data.session_id);
+            setStep("otp");
+            setResendTimer(60);
+
+            setTimeout(() => {
+                otpRefs.current[0]?.focus();
+            }, 100);
+        } else {
+            setError(resp.data.message || "Failed to send OTP. Please try again.");
         }
-
-        const appVerifier = window.recaptchaVerifier;
-
-        const result = await signInWithPhoneNumber(
-            auth,
-            "+91" + mobile,
-            appVerifier
-        );
-
-        setConfirmationResult(result);
-
-        setStep("otp");
-        setResendTimer(60);
-
-        setTimeout(() => {
-            otpRefs.current[0]?.focus();
-        }, 100);
 
     } catch (err) {
         console.log(err);
-
-        if (err.response?.data?.message) {
-            setError(err.response.data.message);
-        } else {
-            setError(err.message);
-        }
+        setError(err.response?.data?.message || err.message || "Failed to send verification code.");
+    } finally {
+        setLoading(false);
     }
-
-    setLoading(false);
 };
 
 const handleOtpChange = (i, val) => {
@@ -172,7 +145,7 @@ const handleOtpChange = (i, val) => {
   next[i] = val;
   setOtp(next);
 
-  if (val && i < 5) {
+  if (val && i < 3) {
     otpRefs.current[i + 1]?.focus();
   }
 
@@ -192,11 +165,11 @@ const handleOtpKeyDown = (i, e) => {
   const pasted = e.clipboardData
     .getData("text")
     .replace(/\D/g, "")
-    .slice(0, 6);
+    .slice(0, 4);
 
-  if (pasted.length === 6) {
+  if (pasted.length === 4) {
     setOtp(pasted.split(""));
-    otpRefs.current[5]?.focus();
+    otpRefs.current[3]?.focus();
   }
 
   e.preventDefault();
@@ -209,25 +182,32 @@ const handleVerifyOtp = async (e) => {
         setError("");
 
         const code = otp.join("");
+        if (code.length < 4) {
+            setError("Please enter all 4 digits of the code.");
+            setLoading(false);
+            return;
+        }
 
-        const result = await confirmationResult.confirm(code);
+        const login = await axios.post(route("phone.login"), {
+            phone: phone.replace(/\D/g, ""),
+            session_id: sessionId,
+            otp: code,
+            job_id: jobId,
+        });
 
-        if (result.user) {
-            const login = await axios.post(route("phone.login"), {
-                phone: phone.replace(/\D/g, ""),
-                job_id: jobId,
-            });
-
-            window.location.href = login.data.redirect;
+        if (login.data.success) {
+            window.location.href = login.data.redirect || "/";
+        } else {
+            setError(login.data.message || "Invalid OTP");
         }
 
     } catch (err) {
         console.log(err);
-        setError("Invalid OTP");
-    }
-
+        setError(err.response?.data?.message || err.message || "Invalid OTP");
+    } finally {
         setLoading(false);
-    };
+    }
+};
     return (
 
     <HomepageLayout hideFooter>
@@ -511,10 +491,10 @@ const handleVerifyOtp = async (e) => {
               >
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-3 text-center">
-                    Enter 6-Digit Code
+                    Enter 4-Digit Code
                   </label>
                   <div
-                    className="flex gap-1.5 sm:gap-2 justify-center"
+                    className="flex gap-2.5 sm:gap-3 justify-center w-full max-w-[260px] mx-auto"
                     onPaste={handleOtpPaste}
                   >
                     {otp.map((digit, i) => (
@@ -533,7 +513,7 @@ const handleVerifyOtp = async (e) => {
                         onKeyDown={(e) =>
                           handleOtpKeyDown(i, e)
                         }
-                        className={`w-9 sm:w-11 h-11 sm:h-13 text-center text-base sm:text-xl font-bold border-2 rounded-xl focus:outline-none transition-all bg-white ${digit ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-900"}`}
+                        className={`w-12 sm:w-14 h-12 sm:h-14 text-center text-xl sm:text-2xl font-bold border-2 rounded-xl focus:outline-none transition-all bg-white ${digit ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-900"}`}
                       />
                     ))}
                   </div>
@@ -551,7 +531,7 @@ const handleVerifyOtp = async (e) => {
                     <button
                       type="button"
                       onClick={() => {
-                        setOtp(["", "", "", "", "", ""]);
+                        setOtp(["", "", "", ""]);
                         setError("");
                         setResendTimer(60);
                         setTimeout(
@@ -569,7 +549,7 @@ const handleVerifyOtp = async (e) => {
 
                 <button
                   type="submit"
-                  disabled={loading || otp.join("").length < 6}
+                  disabled={loading || otp.join("").length < 4}
                   className="w-full flex items-center justify-center gap-2 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold disabled:opacity-60 shadow-md shadow-blue-200"
                 >
                   {loading ? (
@@ -586,7 +566,7 @@ const handleVerifyOtp = async (e) => {
                   type="button"
                   onClick={() => {
                     setStep("phone");
-                    setOtp(["", "", "", "", "", ""]);
+                    setOtp(["", "", "", ""]);
                     setError("");
                   }}
                   className="w-full flex items-center justify-center gap-1.5 text-sm text-gray-500 hover:text-gray-700"
@@ -601,13 +581,12 @@ const handleVerifyOtp = async (e) => {
 
 
             <p className="text-center text-xs text-gray-300 mt-6">
-              Demo: any number → any 6 digits
+              Demo: any number → any 4 digits
             </p>
           </div>
         </div>
       </div>
     </div>
-<div id="recaptcha-container"></div>
     </HomepageLayout>
   );
 }

@@ -365,52 +365,95 @@ export function useUserCoords(user = null) {
 
     window.addEventListener("ats_location_changed", handleLocationChange);
 
-    // Passive GPS check if permission is already granted or can be requested
-    if (typeof window !== "undefined" && !coords.latitude && navigator.geolocation) {
-      if (navigator.permissions) {
+    let permStatus = null;
+    let isDisposed = false;
+
+    const resolveAndBroadcastCoords = async (latitude, longitude) => {
+      if (isDisposed) return;
+      localStorage.setItem("ats_user_lat", String(latitude));
+      localStorage.setItem("ats_user_lng", String(longitude));
+      setCoords({ latitude, longitude });
+
+      // Resolve city & area and sync Header immediately when not yet saved
+      let resolvedCity = "";
+      let resolvedArea = "";
+      try {
+        const res = await fetch("/location/update", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "",
+          },
+          body: JSON.stringify({ latitude, longitude }),
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.success && json?.data) {
+            resolvedCity = json.data.city || "";
+            resolvedArea = json.data.area || "";
+          }
+        }
+      } catch {}
+
+      if (resolvedCity) {
+        const locData = { city: resolvedCity, area: resolvedArea, latitude, longitude };
+        localStorage.setItem("user_selected_location", JSON.stringify(locData));
+        localStorage.setItem("ats_candidate_city", resolvedCity);
+        localStorage.setItem("ats_candidate_location", resolvedArea ? `${resolvedArea}, ${resolvedCity}` : resolvedCity);
+        window.dispatchEvent(new CustomEvent("ats_location_changed", { detail: locData }));
+      } else {
+        window.dispatchEvent(new CustomEvent("ats_location_changed", { detail: { latitude, longitude } }));
+      }
+    };
+
+    const runGeoFetch = () => {
+      if (!("geolocation" in navigator)) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolveAndBroadcastCoords(pos.coords.latitude, pos.coords.longitude),
+        () => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolveAndBroadcastCoords(pos.coords.latitude, pos.coords.longitude),
+            () => {},
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 }
+          );
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 }
+      );
+    };
+
+    // Passive GPS check + live permission change listener (auto-fetches immediately when permission granted!)
+    if (typeof window !== "undefined" && navigator.geolocation) {
+      if (navigator.permissions && navigator.permissions.query) {
         navigator.permissions
           .query({ name: "geolocation" })
           .then((perm) => {
-            if (perm.state === "granted" || perm.state === "prompt") {
-              navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                  const { latitude, longitude } = pos.coords;
-                  localStorage.setItem("ats_user_lat", String(latitude));
-                  localStorage.setItem("ats_user_lng", String(longitude));
-                  setCoords({ latitude, longitude });
-                },
-                () => {},
-                { timeout: 8000, maximumAge: 600000 }
-              );
+            if (isDisposed) return;
+            permStatus = perm;
+            if (!coords.latitude || !localStorage.getItem("user_selected_location")) {
+              if (perm.state === "granted" || perm.state === "prompt") {
+                runGeoFetch();
+              }
             }
+            perm.onchange = () => {
+              if (perm.state === "granted") {
+                runGeoFetch();
+              }
+            };
           })
           .catch(() => {
-            navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                const { latitude, longitude } = pos.coords;
-                localStorage.setItem("ats_user_lat", String(latitude));
-                localStorage.setItem("ats_user_lng", String(longitude));
-                setCoords({ latitude, longitude });
-              },
-              () => {},
-              { timeout: 8000, maximumAge: 600000 }
-            );
+            if (!coords.latitude) runGeoFetch();
           });
-      } else {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const { latitude, longitude } = pos.coords;
-            localStorage.setItem("ats_user_lat", String(latitude));
-            localStorage.setItem("ats_user_lng", String(longitude));
-            setCoords({ latitude, longitude });
-          },
-          () => {},
-          { timeout: 8000, maximumAge: 600000 }
-        );
+      } else if (!coords.latitude) {
+        runGeoFetch();
       }
     }
 
     return () => {
+      isDisposed = true;
+      if (permStatus) {
+        permStatus.onchange = null;
+      }
       window.removeEventListener("ats_location_changed", handleLocationChange);
     };
   }, [coords.latitude]);

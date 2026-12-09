@@ -13,6 +13,11 @@ import {
   Trash2,
   AlertCircle,
   UserCheck,
+  Copy,
+  Check,
+  Tag,
+  KeyRound,
+  Lock,
 } from "lucide-react";
 
 const PERMISSION_GROUPS = [
@@ -56,6 +61,10 @@ const PERMISSION_GROUPS = [
   {
     label: "Staff & Team",
     perms: ["view_team_member", "create_team_member", "edit_team_member", "status_team_member", "delete_team_member"],
+  },
+  {
+    label: "Referral Codes",
+    perms: ["manage_referrals"],
   },
 ];
 
@@ -134,6 +143,8 @@ const PERMISSION_LABELS = {
   edit_team_member: "Edit Staff",
   status_team_member: "Status Staff",
   delete_team_member: "Delete Staff",
+
+  manage_referrals: "Manage & Fill Referral Codes (For Any Staff)",
 };
 
 const VIEW_PERMISSION_BY_ACTION = {
@@ -201,8 +212,16 @@ const ACTIONS_BY_VIEW_PERMISSION = Object.entries(VIEW_PERMISSION_BY_ACTION).red
   {}
 );
 
-function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, canEdit, isSuperAdmin }) {
+function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, onResetPassword, canEdit, isSuperAdmin }) {
   const [showPerms, setShowPerms] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
+
+  const handleCopyCode = () => {
+    if (!member.referralCode || typeof navigator === "undefined") return;
+    navigator.clipboard?.writeText(member.referralCode);
+    setCopiedRef(true);
+    setTimeout(() => setCopiedRef(false), 1800);
+  };
   const ROLE_COLOR = {
     super_admin: "bg-purple-100 text-purple-700",
     admin: "bg-blue-100 text-blue-700",
@@ -252,6 +271,16 @@ function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, canEdit
                   {member.presence?.status_text || "Offline"}
                 </span>
               )}
+              {member.mustChangePassword && (
+                <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                  Temp Password Pending
+                </span>
+              )}
+              {!member.isProfileComplete && (
+                <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                  Profile Incomplete
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -276,6 +305,28 @@ function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, canEdit
           {member.phone ? `+91 ${member.phone}` : "No phone listed"}
         </p>
       </div>
+
+      {member.referralCode && (
+        <div className="mb-3 px-2.5 py-1.5 bg-indigo-50/70 border border-indigo-100 rounded-xl flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="font-mono font-extrabold text-indigo-900 tracking-wider truncate">
+              {member.referralCode}
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              className="p-1 rounded-md hover:bg-indigo-100 text-indigo-600 cursor-pointer transition shrink-0"
+              title="Copy referral code"
+            >
+              {copiedRef ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+            </button>
+          </div>
+          <span className="text-[11px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-lg border border-indigo-100 shrink-0">
+            {member.referredCount ?? 0} referred
+          </span>
+        </div>
+      )}
 
       {member.role === "team_member" && (
         <div className="mb-3 px-2.5 py-1.5 bg-blue-50/70 border border-blue-100 rounded-xl flex items-center justify-between text-xs">
@@ -308,6 +359,16 @@ function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, canEdit
                   title="Assign to Admin (Manager)"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={onResetPassword}
+                  className="p-1.5 text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer transition"
+                  title="Reset Password & Send New Temporary Password by Email (Super Admin Only)"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
                 </button>
               )}
               <button
@@ -373,6 +434,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
     email: "",
     phone: "",
     password: "",
+    referral_code: "",
     role: isSuperAdmin ? "" : "team_member",
     assigned_admin_id: "",
     permissions: [],
@@ -454,6 +516,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
       email: "",
       phone: "",
       password: "",
+      referral_code: "",
       role: isSuperAdmin ? "" : "team_member",
       assigned_admin_id: "",
       permissions: [],
@@ -470,6 +533,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
       email: member.email || "",
       phone: member.phone === "—" ? "" : member.phone || "",
       password: "",
+      referral_code: member.referralCode || "",
       role: member.role || (isSuperAdmin ? "" : "team_member"),
       assigned_admin_id: member.assignedAdminId || member.createdBy || "",
       permissions: member.permissions || [],
@@ -487,7 +551,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
     if (!assignModal) return;
     setIsAssigning(true);
     router.post(
-      route("admin.team.assign-admin", assignModal.id),
+      route("admin.team.assign-admin", assignModal.uuid),
       { assigned_admin_id: targetAdminId },
       {
         preserveScroll: true,
@@ -568,10 +632,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
       hasErr = true;
     }
 
-    if (modal.mode === "add" && !data.password) {
-      setError("password", "Password is required.");
-      hasErr = true;
-    } else if (data.password && data.password.length < 6) {
+    if (modal.mode === "edit" && isSuperAdmin && data.password && data.password.length < 6) {
       setError("password", "Password must be at least 6 characters.");
       hasErr = true;
     }
@@ -610,7 +671,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
         },
       });
     } else {
-      put(route("admin.team.update", modal.data.id), {
+      put(route("admin.team.update", modal.data.uuid), {
         preserveScroll: true,
         onSuccess: () => closeModal(),
       });
@@ -627,12 +688,23 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
     }
   };
 
+  const handleResetPassword = (member) => {
+    if (!isSuperAdmin) return;
+    if (
+      confirm(
+        `Reset password for ${member.name} (${member.email})?\n\nA new auto-generated temporary password will be emailed to them, and they will be required to change it on next login.`
+      )
+    ) {
+      router.post(route("admin.team.reset-password", member.uuid), {}, { preserveScroll: true });
+    }
+  };
+
   const admins = members.filter((m) => m.role === "admin" || m.role === "super_admin");
   const teamMembers = members.filter((m) => m.role === "team_member");
 
   return (
     <>
-      <Head title="Team & Staff Management - ATS Admin" />
+      <Head title="Team & Staff Management - ATS TECHNOLOGY PVT LTD Admin" />
 
       <div className="p-3.5 sm:p-5 lg:p-6">
         {/* Quick Assign Admin Modal */}
@@ -680,7 +752,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
                   >
                     <option value="">Super Admin (Direct Management)</option>
                     {availableAdmins.map((adm) => (
-                      <option key={adm.id} value={adm.id}>
+                      <option key={adm.uuid} value={adm.uuid}>
                         {adm.name} ({adm.email})
                       </option>
                     ))}
@@ -892,7 +964,7 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
                       >
                         <option value="">Super Admin (Direct Management)</option>
                         {availableAdmins.map((adm) => (
-                          <option key={adm.id} value={adm.id}>
+                          <option key={adm.uuid} value={adm.uuid}>
                             {adm.name} ({adm.email})
                           </option>
                         ))}
@@ -927,27 +999,64 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
                   </div>
 
                   <div className="col-span-2">
-                    <label className="block text-xs font-semibold text-gray-500 mb-1">
-                      Password {modal.mode === "edit" ? "(Leave blank to keep current)" : "*"}
-                    </label>
-                    <input
-                      type="password"
-                      name="staff_member_password"
-                      autoComplete="new-password"
-                      value={data.password}
-                      onChange={(e) => {
-                        setData("password", e.target.value);
-                        if (e.target.value) clearErrors("password");
-                      }}
-                      placeholder={modal.mode === "edit" ? "Leave blank to keep current" : "••••••••"}
-                      className={`w-full px-3 py-2.5 border rounded-xl text-sm outline-none transition focus:ring-2 ${
-                        errors.password
-                          ? "border-red-500 focus:ring-red-400 bg-red-50/20"
-                          : "border-gray-200 focus:ring-blue-500"
-                      }`}
-                    />
-                    {errors.password && <p className="text-xs text-red-500 mt-1 font-medium">{errors.password}</p>}
+                    {modal.mode === "add" ? (
+                      <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200 text-xs text-blue-900 flex items-start gap-2.5">
+                        <KeyRound className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-blue-950">Auto-Generated Password &amp; Email Delivery</p>
+                          <p className="text-[11px] text-blue-800 mt-0.5 leading-relaxed">
+                            Save karte hi system automatically ek secure temporary password generate karke{" "}
+                            <strong>{data.email || "user's email"}</strong> par bhejega. First login par unhe forcefully naya password set aur profile complete karna hoga.
+                          </p>
+                        </div>
+                      </div>
+                    ) : isSuperAdmin ? (
+                      <>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">
+                          Reset Password (Super Admin Only — leave blank to keep current)
+                        </label>
+                        <input
+                          type="password"
+                          name="staff_member_password"
+                          autoComplete="new-password"
+                          value={data.password}
+                          onChange={(e) => {
+                            setData("password", e.target.value);
+                            if (e.target.value) clearErrors("password");
+                          }}
+                          placeholder="Leave blank to keep current"
+                          className={`w-full px-3 py-2.5 border rounded-xl text-sm outline-none transition focus:ring-2 ${
+                            errors.password
+                              ? "border-red-500 focus:ring-red-400 bg-red-50/20"
+                              : "border-gray-200 focus:ring-blue-500"
+                          }`}
+                        />
+                        {errors.password && <p className="text-xs text-red-500 mt-1 font-medium">{errors.password}</p>}
+                      </>
+                    ) : (
+                      <div className="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] text-gray-500 flex items-center gap-2">
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>Only Super Admin can reset staff/admin passwords.</span>
+                      </div>
+                    )}
                   </div>
+                </div>
+
+                {/* Referral Code (Auto-generated & Immutable once created) */}
+                <div className="px-3.5 py-2.5 bg-indigo-50/70 border border-indigo-100 rounded-xl flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-indigo-800 font-semibold">
+                    <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>Referral Code</span>
+                  </div>
+                  {modal.mode === "edit" && modal.data?.referralCode ? (
+                    <span className="text-xs font-mono font-extrabold text-indigo-900 bg-white px-2.5 py-1 rounded-lg border border-indigo-200">
+                      {modal.data.referralCode} (Locked)
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-medium text-indigo-700">
+                      Auto-generated &amp; locked on save
+                    </span>
+                  )}
                 </div>
 
                 {/* Permissions Section */}
@@ -1066,11 +1175,12 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-3">
                 {admins.map((m) => (
                   <MemberCard
-                    key={m.id}
+                    key={m.uuid}
                     member={m}
                     onEdit={() => openEditModal(m)}
-                    onToggle={() => toggleActive(m.id)}
-                    onDelete={() => deleteMember(m.id, m.name)}
+                    onToggle={() => toggleActive(m.uuid)}
+                    onDelete={() => deleteMember(m.uuid, m.name)}
+                    onResetPassword={() => handleResetPassword(m)}
                     canEdit={isSuperAdmin}
                     isSuperAdmin={isSuperAdmin}
                   />
@@ -1093,12 +1203,13 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-3">
               {teamMembers.map((m) => (
                 <MemberCard
-                  key={m.id}
+                  key={m.uuid}
                   member={m}
                   onEdit={() => openEditModal(m)}
-                  onToggle={() => toggleActive(m.id)}
-                  onDelete={() => deleteMember(m.id, m.name)}
+                  onToggle={() => toggleActive(m.uuid)}
+                  onDelete={() => deleteMember(m.uuid, m.name)}
                   onAssignAdmin={() => openAssignModal(m)}
+                  onResetPassword={() => handleResetPassword(m)}
                   canEdit={isSuperAdmin || currentUser?.role === "admin"}
                   isSuperAdmin={isSuperAdmin}
                 />

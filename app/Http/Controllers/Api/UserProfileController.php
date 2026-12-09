@@ -22,7 +22,8 @@ public function getProfile(Request $request, GeocodingService $geocodingService)
         'educations',
         'experiences',
         'resumes',
-        'certificates'
+        'certificates',
+        'referredByAdmin:id,uuid,name,role,referral_code',
     ]);
 
     // 2. Extract Latitude & Longitude

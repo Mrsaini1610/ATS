@@ -23,7 +23,7 @@ class StaffController extends Controller
             abort(403, 'Team members are not allowed to access Staff & Team.');
         }
 
-        $query = Admin::query()->with('creator:id,name,role,email')->latest();
+        $query = Admin::query()->with('creator:id,uuid,name,role,email')->withCount('referredUsers')->latest();
 
         if ($currentUser->isAdmin()) {
             // Admin only sees their own team members; never super admin or other admins
@@ -47,18 +47,24 @@ class StaffController extends Controller
 
         $staff->getCollection()->transform(function ($member) {
             return [
-                'id'                => $member->id,
-                'uuid'              => (string) $member->id,
+                'id'                => $member->uuid ?: (string) $member->id,
+                'uuid'              => $member->uuid ?: (string) $member->id,
                 'name'              => $member->name,
                 'username'          => $member->username,
                 'email'             => $member->email,
-                'phone'             => $member->phone ?? '—',
-                'role'              => $member->role,
-                'roleLabel'         => str_replace('_', ' ', ucwords($member->role, '_')),
-                'active'            => (bool) $member->status,
-                'permissions'       => $member->permissionList(),
-                'createdBy'         => $member->created_by,
-                'assignedAdminId'   => $member->created_by,
+                'phone'              => $member->phone ?? '—',
+                'city'               => $member->city ?? '',
+                'designation'        => $member->designation ?? '',
+                'role'               => $member->role,
+                'roleLabel'          => str_replace('_', ' ', ucwords($member->role, '_')),
+                'referralCode'       => $member->referral_code,
+                'referredCount'      => (int) ($member->referred_users_count ?? 0),
+                'active'             => (bool) $member->status,
+                'mustChangePassword' => (bool) $member->must_change_password,
+                'isProfileComplete'  => $member->isProfileComplete(),
+                'permissions'        => $member->permissionList(),
+                'createdBy'         => $member->creator?->uuid,
+                'assignedAdminId'   => $member->creator?->uuid,
                 'assignedAdminName' => $member->creator ? $member->creator->name : ($member->role === 'team_member' ? 'Super Admin' : 'System'),
                 'createdAt'         => $member->created_at ? $member->created_at->format('d M Y') : 'Recent',
                 'presence'          => \App\Services\PresenceService::getAdminPresence($member),
@@ -67,9 +73,16 @@ class StaffController extends Controller
 
         $adminsList = Admin::where('role', 'admin')
             ->where('status', 1)
-            ->select('id', 'name', 'email', 'phone')
+            ->select('uuid', 'name', 'email', 'phone')
             ->orderBy('name')
-            ->get();
+            ->get()
+            ->map(fn($a) => [
+                'id'    => $a->uuid,
+                'uuid'  => $a->uuid,
+                'name'  => $a->name,
+                'email' => $a->email,
+                'phone' => $a->phone,
+            ]);
 
         return Inertia::render('Admin/Team', [
             'members' => $staff->items(),
@@ -92,7 +105,6 @@ class StaffController extends Controller
             'username'          => 'required|string|max:255|unique:admins,username',
             'email'             => 'required|email|max:255|unique:admins,email',
             'phone'             => 'nullable|string|max:20',
-            'password'          => 'required|string|min:6',
             'role'              => [$currentUser->isSuperAdmin() ? 'required' : 'nullable', Rule::in($allowedRoles)],
             'assigned_admin_id' => 'nullable',
             'permissions'       => 'nullable|array',
@@ -111,32 +123,39 @@ class StaffController extends Controller
 
         $createdBy = $currentUser->id;
         if ($currentUser->isSuperAdmin() && $role === 'team_member' && !empty($validated['assigned_admin_id'])) {
-            $createdBy = (int) $validated['assigned_admin_id'];
+            $manager = Admin::findByUuidOrId($validated['assigned_admin_id']);
+            if ($manager) {
+                $createdBy = $manager->id;
+            }
         }
+
+        // Always auto-generate a temporary password for new Admin/Team registrations
+        $tempPassword = Admin::generateTemporaryPassword();
 
         $staff = Admin::create([
             'name'                 => $validated['name'],
             'username'             => $validated['username'],
             'email'                => $validated['email'],
             'phone'                => $validated['phone'] ?? null,
-            'password'             => Hash::make($validated['password']),
+            'password'             => Hash::make($tempPassword),
             'role'                 => $role,
             'permissions'          => $permissions,
             'status'               => true,
+            'is_profile_complete'  => false,
             'created_by'           => $createdBy,
-            'must_change_password' => false,
+            'must_change_password' => true,
         ]);
 
-        // Dispatch credentials email to newly created staff member and alert Super Admin
+        // Dispatch auto-generated credentials email to newly created staff member and alert Super Admin
         try {
-            MailService::sendStaffCreated($staff, $validated['password'], $currentUser->name);
+            MailService::sendStaffCreated($staff, $tempPassword, $currentUser->name);
         } catch (\Throwable $e) {
             Log::error("Staff creation mail error: " . $e->getMessage());
         }
 
         AuditLogService::log(
             action: 'staff_created',
-            description: "Staff member '{$staff->name}' ({$staff->email}) created with role {$role}.",
+            description: "Staff member '{$staff->name}' ({$staff->email}) created with role {$role} and auto-generated password mailed.",
             details: [
                 'staff_id' => $staff->id,
                 'role'     => $role,
@@ -148,7 +167,7 @@ class StaffController extends Controller
             status: 'success'
         );
 
-        return redirect()->back()->with('success', 'Staff member successfully created. Login credentials sent to ' . $staff->email);
+        return redirect()->back()->with('success', 'Staff member created. Auto-generated login password sent via email to ' . $staff->email);
     }
 
     public function update(Request $request, Admin $admin)
@@ -158,8 +177,13 @@ class StaffController extends Controller
             abort(403, 'Unauthorized.');
         }
 
-        if ($currentUser->isAdmin() && ($admin->created_by !== $currentUser->id || $admin->role !== 'team_member')) {
+        if ($currentUser->isAdmin() && ((int) $admin->created_by !== (int) $currentUser->id || $admin->role !== 'team_member')) {
             abort(403, 'You can only update your own team members.');
+        }
+
+        // Only Super Admin can reset or modify another admin/team member's password
+        if ($request->filled('password') && !$currentUser->isSuperAdmin()) {
+            abort(403, 'Only Super Admin can reset passwords.');
         }
 
         $allowedRoles = $currentUser->isSuperAdmin() ? ['admin', 'team_member'] : ['team_member'];
@@ -195,15 +219,33 @@ class StaffController extends Controller
             'permissions' => $permissions,
         ];
 
-        if ($currentUser->isSuperAdmin() && $role === 'team_member' && array_key_exists('assigned_admin_id', $validated)) {
-            $updateData['created_by'] = !empty($validated['assigned_admin_id']) ? (int) $validated['assigned_admin_id'] : $currentUser->id;
+        if (empty($admin->referral_code)) {
+            $updateData['referral_code'] = Admin::generateUniqueReferralCode($validated['name']);
         }
 
-        if (!empty($validated['password'])) {
-            $updateData['password'] = Hash::make($validated['password']);
+        if ($currentUser->isSuperAdmin() && $role === 'team_member' && array_key_exists('assigned_admin_id', $validated)) {
+            $manager = !empty($validated['assigned_admin_id']) ? Admin::findByUuidOrId($validated['assigned_admin_id']) : null;
+            $updateData['created_by'] = $manager ? $manager->id : $currentUser->id;
+        }
+
+        $passwordResetBySuperAdmin = null;
+        if (!empty($validated['password']) && $currentUser->isSuperAdmin()) {
+            $passwordResetBySuperAdmin = $validated['password'];
+            $updateData['password'] = Hash::make($passwordResetBySuperAdmin);
+            $updateData['must_change_password'] = true;
+            $updateData['current_web_session_id'] = null;
         }
 
         $admin->update($updateData);
+        $admin->update(['is_profile_complete' => $admin->fresh()->isProfileComplete()]);
+
+        if ($passwordResetBySuperAdmin) {
+            try {
+                MailService::sendStaffPasswordReset($admin, $passwordResetBySuperAdmin, $currentUser->name);
+            } catch (\Throwable $e) {
+                Log::error("Staff password reset mail error: " . $e->getMessage());
+            }
+        }
 
         AuditLogService::log(
             action: 'staff_updated',
@@ -218,7 +260,53 @@ class StaffController extends Controller
             status: 'success'
         );
 
-        return redirect()->back()->with('success', 'Staff member successfully updated.');
+        return redirect()->back()->with('success', $passwordResetBySuperAdmin
+            ? "Staff member updated & new temporary password emailed to {$admin->email}."
+            : 'Staff member successfully updated.');
+    }
+
+    /**
+     * Super Admin exclusive: Auto-generate a new temporary password, email it, and force password change on next login.
+     */
+    public function resetPassword(Admin $admin)
+    {
+        $currentUser = Auth::guard('admin')->user();
+        if (! $currentUser || ! $currentUser->isSuperAdmin()) {
+            abort(403, 'Only Super Admin can reset passwords.');
+        }
+
+        if ($admin->id === $currentUser->id) {
+            return back()->with('error', 'Use your Profile page to change your own password.');
+        }
+
+        $tempPassword = Admin::generateTemporaryPassword();
+        $admin->update([
+            'password'               => Hash::make($tempPassword),
+            'must_change_password'   => true,
+            'current_web_session_id' => null,
+        ]);
+
+        try {
+            MailService::sendStaffPasswordReset($admin, $tempPassword, $currentUser->name);
+        } catch (\Throwable $e) {
+            Log::error("Staff password reset mail error: " . $e->getMessage());
+        }
+
+        AuditLogService::log(
+            action: 'staff_password_reset_by_superadmin',
+            description: "Super Admin {$currentUser->name} reset password for '{$admin->name}' ({$admin->email}) and mailed temporary password.",
+            details: [
+                'staff_id' => $admin->id,
+                'email'    => $admin->email,
+                'role'     => $admin->role,
+            ],
+            module: 'team',
+            entity: $admin,
+            status: 'success',
+            actor: $currentUser
+        );
+
+        return back()->with('success', "Password reset for {$admin->name}. New temporary password sent to {$admin->email}.");
     }
 
     public function assignAdmin(Request $request, Admin $admin)
@@ -232,8 +320,8 @@ class StaffController extends Controller
             'assigned_admin_id' => 'nullable',
         ]);
 
-        $assignedAdminId = !empty($validated['assigned_admin_id']) ? (int) $validated['assigned_admin_id'] : $currentUser->id;
-        $targetAdmin = Admin::find($assignedAdminId);
+        $targetAdmin = !empty($validated['assigned_admin_id']) ? Admin::findByUuidOrId($validated['assigned_admin_id']) : null;
+        $assignedAdminId = $targetAdmin ? $targetAdmin->id : $currentUser->id;
         $adminName = $targetAdmin ? $targetAdmin->name : 'Super Admin';
 
         $admin->update(['created_by' => $assignedAdminId]);
@@ -248,7 +336,7 @@ class StaffController extends Controller
             abort(403, 'Unauthorized.');
         }
 
-        if ($currentUser->isAdmin() && ($admin->created_by !== $currentUser->id || $admin->role !== 'team_member')) {
+        if ($currentUser->isAdmin() && ((int) $admin->created_by !== (int) $currentUser->id || $admin->role !== 'team_member')) {
             abort(403, 'You can only manage your own team members.');
         }
 
@@ -283,7 +371,7 @@ class StaffController extends Controller
             abort(403, 'Unauthorized.');
         }
 
-        if ($currentUser->isAdmin() && ($admin->created_by !== $currentUser->id || $admin->role !== 'team_member')) {
+        if ($currentUser->isAdmin() && ((int) $admin->created_by !== (int) $currentUser->id || $admin->role !== 'team_member')) {
             abort(403, 'You can only delete your own team members.');
         }
 

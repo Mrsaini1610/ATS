@@ -17,7 +17,8 @@ class PermissionController extends Controller
             ->get()
             ->map(function (Admin $admin) {
                 return [
-                    'id'          => $admin->id,
+                    'id'          => $admin->uuid,
+                    'uuid'        => $admin->uuid,
                     'name'        => $admin->name,
                     'role'        => $admin->role,
                     'permissions' => $admin->permissionList(),
@@ -45,6 +46,10 @@ class PermissionController extends Controller
                 'edit_team_member',
                 'status_team_member',
                 'delete_team_member',
+                'create_client_companies',
+                'edit_client_companies',
+                'status_client_companies',
+                'delete_client_companies',
             ];
             $permissions = array_values(array_diff($permissions, $staffPerms));
         }

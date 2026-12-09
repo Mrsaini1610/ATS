@@ -117,7 +117,17 @@ class AuthController extends Controller
                 }
             }
 
-            // Database role ke mutabiq redirection URL set karein
+            // 1. First-login / SuperAdmin reset: force password change before anything else
+            if ((bool) $admin->must_change_password) {
+                return Inertia::location(route('admin.force-password.show'));
+            }
+
+            // 2. Incomplete Admin/Team profile: force profile completion before accessing dashboard
+            if (!$admin->isProfileComplete()) {
+                return Inertia::location(route('admin.profile', ['complete' => 1]));
+            }
+
+            // 3. Database role ke mutabiq redirection URL set karein
             $redirectUrl = route('admin.dashboard');
             if ($admin->role === 'super_admin') {
                 $redirectUrl = route('admin.super.dashboard');

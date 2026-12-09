@@ -173,11 +173,11 @@ export default function About() {
         <title>About Us - India's Trusted Direct Hiring Platform | ATS</title>
         <meta
           name="description"
-          content="Learn about ATS (ATS Technology Hiring), India's premier direct hiring platform connecting verified candidates directly with 15,000+ top employers without any middleman consultancy fees."
+          content="Learn about ATS (ATS TECHNOLOGY PVT LTD), India's premier direct hiring platform connecting verified candidates directly with 15,000+ top employers without any middleman consultancy fees."
         />
         <meta
           name="keywords"
-          content="About ATS, ATS Technology Hiring, job portal India, direct hiring platform, verified employers, free job search"
+          content="About ATS, ATS TECHNOLOGY PVT LTD, job portal India, direct hiring platform, verified employers, free job search"
         />
       </Head>
       <HomepageLayout>

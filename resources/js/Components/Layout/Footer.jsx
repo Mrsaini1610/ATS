@@ -10,12 +10,16 @@ import {
     MapPin,
     Smartphone,
     ArrowRight,
+    MessageCircle,
 } from "lucide-react";
 
 export default function Footer() {
     const currentYear = new Date().getFullYear();
-    const { url = "" } = usePage();
+    const { url = "", props } = usePage();
     const isAppPage = url.startsWith("/mobile-app") || url.startsWith("/apps") || url === "/app";
+    const siteSettings = props?.siteSettings || {};
+    const waChannelUrl = siteSettings.whatsapp_channel_url || "https://whatsapp.com/channel/";
+    const enableWaChannel = siteSettings.enable_whatsapp_channel !== false;
 
     return (
         <footer className="mt-auto bg-slate-950 text-slate-300 border-t border-slate-800/80 w-full shrink-0">
@@ -24,21 +28,21 @@ export default function Footer() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-6 lg:gap-8">
                     {/* Brand */}
                     <div className="col-span-2 md:col-span-1">
-                        <Link href="/" aria-label="ATS Home" className="inline-flex items-center gap-2.5 mb-3 group">
+                        <Link href="/" aria-label="ATS TECHNOLOGY PVT LTD Home" className="inline-flex items-center gap-2.5 mb-3 group">
                             <img
-                                src="/images/logo.png"
+                                src="/images/logo.png?v=6"
                                 alt=""
                                 aria-hidden="true"
-                                width={36}
-                                height={36}
-                                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-contain shadow-xs group-hover:scale-105 transition-transform"
+                                width={38}
+                                height={38}
+                                className="w-9 h-9 rounded-xl object-contain shadow-xs group-hover:scale-105 transition-transform"
                             />
-                            <div className="flex items-baseline gap-0.5">
-                                <span className="text-lg font-black text-white tracking-tight">
+                            <div className="flex flex-col leading-none">
+                                <span className="text-[18px] font-black text-white tracking-tight leading-none">
                                     ATS
                                 </span>
-                                <span className="text-xs font-bold text-blue-400">
-                                    .com
+                                <span className="text-[9px] font-extrabold text-blue-300 tracking-[0.14em] uppercase leading-none mt-1 whitespace-nowrap">
+                                    TECHNOLOGY PVT LTD
                                 </span>
                             </div>
                         </Link>
@@ -47,35 +51,56 @@ export default function Footer() {
                             Direct candidate hiring platform connecting job seekers directly with verified HRs & startups with zero consultancy charges.
                         </p>
 
-                        <div className="flex gap-2 mt-3.5">
+                        <div className="flex flex-wrap gap-2 mt-3.5">
                             <a
-                                href="#"
+                                href={siteSettings.facebook_url || "#"}
+                                target={siteSettings.facebook_url && siteSettings.facebook_url !== "#" ? "_blank" : undefined}
+                                rel="noopener noreferrer"
                                 aria-label="Facebook"
                                 className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-800 hover:bg-blue-600 hover:border-blue-600 flex items-center justify-center text-slate-400 hover:text-white transition"
                             >
                                 <Facebook size={15} />
                             </a>
                             <a
-                                href="#"
+                                href={siteSettings.linkedin_url || "#"}
+                                target={siteSettings.linkedin_url && siteSettings.linkedin_url !== "#" ? "_blank" : undefined}
+                                rel="noopener noreferrer"
                                 aria-label="LinkedIn"
                                 className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-800 hover:bg-blue-600 hover:border-blue-600 flex items-center justify-center text-slate-400 hover:text-white transition"
                             >
                                 <Linkedin size={15} />
                             </a>
                             <a
-                                href="#"
+                                href={siteSettings.instagram_url || "#"}
+                                target={siteSettings.instagram_url && siteSettings.instagram_url !== "#" ? "_blank" : undefined}
+                                rel="noopener noreferrer"
                                 aria-label="Instagram"
                                 className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-800 hover:bg-pink-600 hover:border-pink-600 flex items-center justify-center text-slate-400 hover:text-white transition"
                             >
                                 <Instagram size={15} />
                             </a>
                             <a
-                                href="#"
+                                href={siteSettings.twitter_url || "#"}
+                                target={siteSettings.twitter_url && siteSettings.twitter_url !== "#" ? "_blank" : undefined}
+                                rel="noopener noreferrer"
                                 aria-label="Twitter"
                                 className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-800 hover:bg-sky-500 hover:border-sky-500 flex items-center justify-center text-slate-400 hover:text-white transition"
                             >
                                 <Twitter size={15} />
                             </a>
+                            {enableWaChannel && waChannelUrl && (
+                                <a
+                                    href={waChannelUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    aria-label="Subscribe WhatsApp Channel"
+                                    title="Click to subscribe to ATS WhatsApp Channel"
+                                    className="inline-flex items-center gap-1.5 px-3 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-xs"
+                                >
+                                    <MessageCircle size={15} />
+                                    <span>WhatsApp Channel</span>
+                                </a>
+                            )}
                         </div>
                     </div>
 
@@ -145,17 +170,17 @@ export default function Footer() {
                         <ul className="space-y-2 text-xs text-slate-400">
                             <li className="flex items-center gap-2">
                                 <Mail className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                <a href="mailto:support@ats.com" className="hover:text-white transition">
-                                    support@ats.com
+                                <a href={`mailto:${siteSettings.site_email || "support@atstechnologyhiring.com"}`} className="hover:text-white transition">
+                                    {siteSettings.site_email || "support@atstechnologyhiring.com"}
                                 </a>
                             </li>
                             <li className="flex items-center gap-2">
                                 <Phone className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                                <span>+91 98765 43210</span>
+                                <span>{siteSettings.site_phone || "+91 98765 43210"}</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <MapPin className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
-                                <span>Jaipur, Rajasthan, India</span>
+                                <span>{siteSettings.site_address || "Jaipur, Rajasthan, India"}</span>
                             </li>
                         </ul>
 
@@ -208,7 +233,7 @@ export default function Footer() {
             {/* Bottom Bar */}
             <div className="border-t border-slate-800/80">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row justify-between items-center gap-2 text-xs text-slate-400">
-                    <p>© {currentYear} ATS.com. All Rights Reserved.</p>
+                    <p>© {currentYear} ATS TECHNOLOGY PVT LTD. All Rights Reserved.</p>
                     <div className="flex flex-wrap gap-4 text-xs">
                         <Link href="/privacy-policy" className="text-slate-400 hover:text-white transition">
                             Privacy Policy

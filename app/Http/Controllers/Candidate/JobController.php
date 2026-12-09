@@ -247,6 +247,8 @@ class JobController extends Controller
                           ->orWhereDate('job_posts.last_date', '>=', now()->toDateString());
                   });
             }])
+            ->orderByRaw('CASE WHEN COALESCE(categories.sort_order, 0) > 0 THEN 0 ELSE 1 END')
+            ->orderBy('categories.sort_order', 'asc')
             ->orderByDesc('job_posts_count')
             ->orderBy('categories.name', 'asc')
             ->get()
@@ -255,14 +257,15 @@ class JobController extends Controller
             })
             ->map(function ($cat) {
             return [
-                'id'    => $cat->uuid ?: $cat->id,
-                'uuid'  => $cat->uuid,
-                'name'  => $cat->name,
-                'slug'  => $cat->slug,
-                'icon'  => $cat->icon ?: '💼',
-                'count' => $cat->job_posts_count,
+                'id'         => $cat->uuid ?: $cat->id,
+                'uuid'       => $cat->uuid,
+                'name'       => $cat->name,
+                'slug'       => $cat->slug,
+                'icon'       => $cat->icon ?: '💼',
+                'count'      => $cat->job_posts_count,
+                'sort_order' => (int) ($cat->sort_order ?? 0),
             ];
-        });
+        })->values();
 
         // 11. Distinct Filter Options from active jobs
         $locations = JobPost::activeForCandidate()
@@ -697,7 +700,7 @@ class JobController extends Controller
                 $isApplied = in_array($job->id, $appliedJobIds) || in_array((string)$job->id, $appliedJobIds) || in_array($job->uuid, $appliedJobIds);
 
                 return [
-                    'id'                   => $job->id,
+                    'id'                   => $job->uuid,
                     'uuid'                 => $job->uuid,
                     'title'                => $job->title,
                     'company'              => $job->company,

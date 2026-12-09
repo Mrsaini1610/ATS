@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -9,10 +10,15 @@ use Illuminate\Support\Str;
 
 class Category extends Model
 {
+    use HasFactory, ResolvesUuidOrIdRouteBinding;
     use HasFactory;
 
     protected $fillable = [
-        'uuid', 'name', 'slug', 'icon', 'status'
+        'uuid', 'name', 'slug', 'icon', 'status', 'sort_order'
+    ];
+
+    protected $casts = [
+        'sort_order' => 'integer',
     ];
 
     protected $hidden = [

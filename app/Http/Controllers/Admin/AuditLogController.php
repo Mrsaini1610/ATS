@@ -32,7 +32,8 @@ class AuditLogController extends Controller
         $platform    = $request->input('platform', 'all'); // all, web, app, api
         $ip          = $request->input('ip');
         $viewMode    = $request->input('view_mode', 'list'); // list, ip_groups
-        $tab         = $request->input('tab', 'audit'); // audit, incomplete, errors, server_log
+        $tab         = $request->input('tab', 'audit'); // audit, incomplete, errors, server_log, email_logs
+        $activityType = $request->input('activity_type', 'all'); // all, actions, navigation
         $filterMode  = $request->input('filter_mode', 'all'); // all, month, date_range, preset
         $month       = $request->input('month', now()->format('Y-m'));
         $fromDate    = $request->input('from_date');
@@ -87,13 +88,24 @@ class AuditLogController extends Controller
             $auditQuery->whereBetween('created_at', [$dateRange['start'], $dateRange['end']]);
         }
 
+        // Breakdown counts before applying activityType split
+        $totalMatchingAudit = (clone $auditQuery)->count();
+        $pageViewMatchingCount = (clone $auditQuery)->where('action', 'page_view')->count();
+        $realActionMatchingCount = max(0, $totalMatchingAudit - $pageViewMatchingCount);
+
+        if ($activityType === 'actions') {
+            $auditQuery->where('action', '!=', 'page_view');
+        } elseif ($activityType === 'navigation') {
+            $auditQuery->where('action', 'page_view');
+        }
+
         // 10 records per page maximum as requested by user
         $activities = $auditQuery->paginate(10)->withQueryString();
 
         // 2. Incomplete / Half-Finished Processes ("Kisne konsi process aadhi ki")
         $incompleteProcesses = AuditLogService::getIncompleteProcesses(60);
 
-        // 3. System Error Logs Query ("Error logs")
+        // 3. System Error Logs Query ("Error logs") with Plain-Language Explanation
         $errorQuery = SystemErrorLog::query()->latest();
         if (!empty($search) && $tab === 'errors') {
             $errorQuery->where(function ($q) use ($search) {
@@ -107,18 +119,35 @@ class AuditLogController extends Controller
             $errorQuery->whereBetween('created_at', [$dateRange['start'], $dateRange['end']]);
         }
         $errorLogs = $errorQuery->paginate(10, ['*'], 'error_page')->withQueryString();
+        $errorLogs->getCollection()->transform(function (SystemErrorLog $err) {
+            $explained = AuditLogService::explainSystemError($err);
+            $err->setAttribute('friendly_title', $explained['friendly_title']);
+            $err->setAttribute('plain_explanation', $explained['plain_explanation']);
+            $err->setAttribute('suggested_fix', $explained['suggested_fix']);
+            $err->setAttribute('short_location', $explained['short_location']);
+            $err->setAttribute('severity', $explained['severity']);
+            return $err;
+        });
 
-        // 4. Server Log File Details (`storage/logs/laravel.log`)
-        $serverLog = AuditLogService::getServerLogDetails(250);
+        // 4. Server Log File Details (`storage/logs/laravel.log`) + Email Delivery Report
+        $serverLog = AuditLogService::getServerLogDetails(500);
+        $emailDelivery = AuditLogService::getEmailDeliveryReport(200);
 
         // 5. Summary Metrics
         $todayStart = Carbon::today();
         $metrics = [
             'total_activities_today' => AuditLog::where('created_at', '>=', $todayStart)->count(),
+            'real_actions_today'     => AuditLog::where('created_at', '>=', $todayStart)->where('action', '!=', 'page_view')->count(),
+            'page_views_today'       => AuditLog::where('created_at', '>=', $todayStart)->where('action', 'page_view')->count(),
             'incomplete_count'       => count($incompleteProcesses),
             'errors_24h'             => SystemErrorLog::where('created_at', '>=', now()->subHours(24))->count(),
+            'unresolved_errors'      => SystemErrorLog::where('is_resolved', false)->count(),
             'server_log_size'        => $serverLog['file_size'] ?? '0 KB',
             'server_log_path'        => $serverLog['file_path'] ?? '',
+            'mail_total'             => $emailDelivery['stats']['total'] ?? 0,
+            'mail_sent'              => $emailDelivery['stats']['sent'] ?? 0,
+            'mail_in_process'        => $emailDelivery['stats']['in_process'] ?? 0,
+            'mail_failed'            => $emailDelivery['stats']['failed'] ?? 0,
         ];
 
         // 6. IP-based Activity Groups ("IP ke according groups")
@@ -160,24 +189,47 @@ class AuditLogController extends Controller
             'incompleteProcesses' => $incompleteProcesses,
             'errorLogs'           => $errorLogs,
             'serverLog'           => $serverLog,
+            'emailDelivery'       => $emailDelivery,
             'metrics'             => $metrics,
+            'actionCounts'        => [
+                'all'        => $totalMatchingAudit,
+                'actions'    => $realActionMatchingCount,
+                'navigation' => $pageViewMatchingCount,
+            ],
             'ipGroups'            => $ipGroups,
             'filters'             => [
-                'search'      => $search,
-                'module'      => $module,
-                'status'      => $status,
-                'actor_type'  => $actorType,
-                'platform'    => $platform,
-                'ip'          => $ip,
-                'view_mode'   => $viewMode,
-                'tab'         => $tab,
-                'filter_mode' => $filterMode,
-                'month'       => $month,
-                'from_date'   => $fromDate,
-                'to_date'     => $toDate,
-                'preset'      => $preset,
+                'search'        => $search,
+                'module'        => $module,
+                'status'        => $status,
+                'actor_type'    => $actorType,
+                'platform'      => $platform,
+                'ip'            => $ip,
+                'view_mode'     => $viewMode,
+                'tab'           => $tab,
+                'activity_type' => $activityType,
+                'filter_mode'   => $filterMode,
+                'month'         => $month,
+                'from_date'     => $fromDate,
+                'to_date'       => $toDate,
+                'preset'        => $preset,
             ],
         ]);
+    }
+
+    /**
+     * Toggle resolved status on a SystemErrorLog entry.
+     */
+    public function resolveError(SystemErrorLog $error)
+    {
+        $admin = auth('admin')->user();
+        $nextState = !$error->is_resolved;
+        $error->update([
+            'is_resolved' => $nextState,
+            'resolved_at' => $nextState ? now() : null,
+            'resolved_by' => $nextState ? ($admin?->name ?? 'Admin') : null,
+        ]);
+
+        return redirect()->back()->with('success', $nextState ? 'Error marked as resolved.' : 'Error reopened.');
     }
 
     /**

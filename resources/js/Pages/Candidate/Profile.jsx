@@ -157,6 +157,39 @@ export default function Profile({
   const [savingHero, setSavingHero] = useState(false);
   const avatarInputRef = useRef(null);
 
+  const isProfileIncomplete = Boolean(auth?.user && auth.user.is_profile_complete === false);
+  const missingFields = Array.isArray(auth?.user?.missing_profile_fields) ? auth.user.missing_profile_fields : [];
+  const initialRefParam = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("ref") || "") : "";
+  const [forceForm, setForceForm] = useState({
+    full_name: (user.full_name && !String(user.full_name).startsWith("Candidate ")) ? user.full_name : "",
+    email: user.email || "",
+    phone: user.phone || "",
+    gender: user.gender ? String(user.gender).toLowerCase() : "",
+    dob: user.dob ? String(user.dob).slice(0, 10) : "",
+    city: user.city || "",
+    area: user.area || "",
+    education: user.education || "",
+    job_title: user.job_title || "",
+    referral_code: user.referral_code_used || initialRefParam.toUpperCase() || "",
+  });
+  const [forceErrors, setForceErrors] = useState({});
+  const [savingForce, setSavingForce] = useState(false);
+
+  const handleForceProfileSubmit = (e) => {
+    e.preventDefault();
+    setForceErrors({});
+    setSavingForce(true);
+    router.post("/profile/update", forceForm, {
+      preserveScroll: true,
+      onError: (errs) => {
+        setForceErrors(errs || {});
+        setSavingForce(false);
+        triggerToast(Object.values(errs || {})[0] || "Please check required fields.", "error");
+      },
+      onFinish: () => setSavingForce(false),
+    });
+  };
+
   /* ─ Dynamic Preferences State ─ */
   const [prefs, setPrefs] = useState({
     experience: user.total_experience_years || user.experience || "Fresher (0 Years)",
@@ -747,6 +780,169 @@ export default function Profile({
             </button>
           </div>
         </div>
+
+        {/* Force Profile Completion Card when required fields are incomplete */}
+        {isProfileIncomplete && (
+          <form
+            onSubmit={handleForceProfileSubmit}
+            className="mb-6 bg-amber-50/90 border-2 border-amber-300 rounded-2xl p-5 sm:p-6 shadow-md space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-base font-extrabold text-amber-950">
+                  Complete Your Profile to Unlock Jobs &amp; Applications
+                </h2>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  Aage badhne se pehle kripya apni missing details update karein:{" "}
+                  <strong className="uppercase">
+                    {(missingFields.length > 0 ? missingFields : ["full_name", "email", "phone", "gender", "dob", "city"]).join(", ")}
+                  </strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={forceForm.full_name}
+                  onChange={(e) => setForceForm({ ...forceForm, full_name: e.target.value })}
+                  placeholder="Enter your full name"
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Email Address *</label>
+                <input
+                  type="email"
+                  required
+                  value={forceForm.email}
+                  onChange={(e) => setForceForm({ ...forceForm, email: e.target.value })}
+                  placeholder="name@example.com"
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {forceErrors.email && <p className="text-[11px] text-rose-600 mt-0.5">{forceErrors.email}</p>}
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Phone Number *</label>
+                <input
+                  type="tel"
+                  required
+                  value={forceForm.phone}
+                  onChange={(e) => setForceForm({ ...forceForm, phone: e.target.value })}
+                  placeholder="10-digit mobile number"
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {forceErrors.phone && <p className="text-[11px] text-rose-600 mt-0.5">{forceErrors.phone}</p>}
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Gender *</label>
+                <select
+                  required
+                  value={forceForm.gender}
+                  onChange={(e) => setForceForm({ ...forceForm, gender: e.target.value })}
+                  className="w-full py-2 pl-3 pr-8 border border-amber-200 rounded-xl bg-white text-xs font-sans outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Select Gender</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Date of Birth (18+) *</label>
+                <input
+                  type="date"
+                  required
+                  value={forceForm.dob}
+                  onChange={(e) => setForceForm({ ...forceForm, dob: e.target.value })}
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {forceErrors.dob && <p className="text-[11px] text-rose-600 mt-0.5">{forceErrors.dob}</p>}
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">City *</label>
+                <input
+                  type="text"
+                  required
+                  value={forceForm.city}
+                  onChange={(e) => setForceForm({ ...forceForm, city: e.target.value })}
+                  placeholder="e.g. Jaipur"
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Area / Locality</label>
+                <input
+                  type="text"
+                  value={forceForm.area}
+                  onChange={(e) => setForceForm({ ...forceForm, area: e.target.value })}
+                  placeholder="e.g. Mansarovar"
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Highest Qualification</label>
+                <select
+                  value={forceForm.education}
+                  onChange={(e) => setForceForm({ ...forceForm, education: e.target.value })}
+                  className="w-full py-2 pl-3 pr-8 border border-amber-200 rounded-xl bg-white text-xs font-sans outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Select Qualification</option>
+                  {EDU_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Target Job Role</label>
+                <input
+                  type="text"
+                  value={forceForm.job_title}
+                  onChange={(e) => setForceForm({ ...forceForm, job_title: e.target.value })}
+                  placeholder="e.g. Sales Executive, Telecaller"
+                  className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              {!user.referral_code_used ? (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">
+                    Referral Code <span className="font-normal text-gray-400">(Optional — Admin / Team)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={forceForm.referral_code}
+                    onChange={(e) => setForceForm({ ...forceForm, referral_code: e.target.value.toUpperCase() })}
+                    placeholder="e.g. ATS-SU1UTY"
+                    maxLength={32}
+                    className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-white font-semibold uppercase tracking-wider outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  {forceErrors.referral_code && <p className="text-[11px] text-rose-600 mt-0.5">{forceErrors.referral_code}</p>}
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Referral Code</label>
+                  <div className="px-3 py-2 border border-emerald-200 bg-emerald-50 text-emerald-800 rounded-xl font-mono font-bold text-xs">
+                    {user.referral_code_used} (Applied)
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="submit"
+                disabled={savingForce}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer transition"
+              >
+                {savingForce ? "Saving Profile..." : "Save & Complete Profile →"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* ── PROFILE OVERVIEW ── */}
         <div className="space-y-6">

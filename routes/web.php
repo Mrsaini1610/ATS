@@ -14,22 +14,29 @@ use App\Http\Controllers\Auth\CandidateAuthController;
 use App\Http\Controllers\Candidate\ProfileController;
 use App\Http\Controllers\Candidate\LocationController;
 use App\Http\Controllers\Candidate\NotificationController;
+use App\Http\Controllers\Candidate\DocumentUploadController;
 
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\StaffController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\CompanyController;
+use App\Http\Controllers\Admin\ClientCompanyController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\AdminJobController;
 use App\Http\Controllers\Admin\InterviewController;
 use App\Http\Controllers\Admin\JobApplicationController;
+use App\Http\Controllers\Admin\OfferLetterController;
 use App\Http\Controllers\Admin\TaskController;
 use App\Http\Controllers\Admin\BulkMessageController;
 use App\Http\Controllers\Admin\SkillController;
 use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\AdminPageController;
 use App\Http\Controllers\Admin\AdminNotificationController;
+use App\Http\Controllers\Admin\HrDocumentController;
+use App\Http\Controllers\Admin\RecruiterPipelineController;
+use App\Http\Controllers\Admin\AtsPartnerController;
+use App\Http\Controllers\Admin\AdminSiteSettingController;
 
 
 // ==========================================
@@ -160,11 +167,17 @@ Route::match(['get', 'post'], '/auth/set-offline', function (\Illuminate\Http\Re
     return response()->json(['status' => 'offline']);
 })->name('auth.set-offline');
 
+Route::post('/send-otp', [CandidateAuthController::class, 'sendOtp'])->middleware('throttle:10,1')->name('candidate.send-otp');
 Route::post('/check-phone', [CandidateAuthController::class, 'checkPhoneLogin'])->middleware('throttle:15,1')->name('check.phone');
 Route::post('/phone-login', [CandidateAuthController::class, 'phoneLogin'])->middleware('throttle:10,1')->name('phone.login');
 Route::post('/candidate/complete-profile', [CandidateAuthController::class, 'completeProfile'])->name('candidate.complete-profile');
 Route::post('/check-phone-register', [CandidateAuthController::class, 'checkPhoneRegister'])->middleware('throttle:15,1')->name('check.phone.register');
 Route::post('/candidate-logout', [CandidateAuthController::class, 'logout'])->name('candidate.logout');
+
+// Candidate Document Upload Link (Token-based secure link generated after Interview Pass)
+Route::get('/documents/upload/{token}', [DocumentUploadController::class, 'show'])->name('candidate.documents.upload.show');
+Route::post('/documents/upload/{token}', [DocumentUploadController::class, 'upload'])->name('candidate.documents.upload.store');
+Route::delete('/documents/upload/{token}/{document}', [DocumentUploadController::class, 'destroy'])->name('candidate.documents.upload.destroy');
 
 Route::middleware('auth:web')->group(function () {
     Route::get('/profile', [ProfileController::class, 'index'])->name('profile');
@@ -238,6 +251,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::get('/staff', [StaffController::class, 'index'])->name('staff.index');
             Route::post('/staff', [StaffController::class, 'store'])->name('staff.store');
             Route::put('/staff/{admin}', [StaffController::class, 'update'])->name('staff.update');
+            Route::post('/staff/{admin}/reset-password', [StaffController::class, 'resetPassword'])->name('staff.reset-password');
             Route::post('/staff/{admin}/toggle-status', [StaffController::class, 'toggleStatus'])->name('staff.toggle-status');
             Route::delete('/staff/{admin}', [StaffController::class, 'destroy'])->name('staff.destroy');
         });
@@ -245,6 +259,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::middleware(['admin.auth:team_member,super_admin'])->prefix('member')->name('member.')->group(function () {
             Route::get('/dashboard', [DashboardController::class, 'teamMemberDashboard'])->name('dashboard');
         });
+
+        // First-login / Admin Reset Mandatory Password Change
+        Route::get('/force-password', [AdminPageController::class, 'showForcePassword'])->name('force-password.show');
+        Route::post('/force-password', [AdminPageController::class, 'updateForcePassword'])->name('force-password.update');
 
         // ==========================================
         // SIDEBAR NAVIGATION PAGES
@@ -268,6 +286,8 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::delete('/jobs/{uuid}', [AdminJobController::class, 'destroy'])->middleware('permission:deactivate_jobs')->name('jobs.destroy');
         Route::post('/jobs/{uuid}/assign-team', [AdminJobController::class, 'assignTeam'])->name('jobs.assign-team');
         Route::get('/jobs/{uuid}/nearby-candidates', [AdminJobController::class, 'nearbyCandidates'])->name('jobs.nearby-candidates');
+        Route::post('/jobs/{uuid}/unlock-contact', [AdminJobController::class, 'unlockCandidateContact'])->name('jobs.unlock-contact');
+        Route::post('/jobs/{uuid}/contact-response', [AdminJobController::class, 'saveCandidateContactResponse'])->name('jobs.contact-response');
 
         // 3. Applications
         Route::get('/applications', [JobApplicationController::class, 'index'])->middleware('permission:view_applications,view_all_applications,update_application_status')->name('applications.index');
@@ -283,11 +303,15 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('/team/{admin}/toggle-status', [StaffController::class, 'toggleStatus'])->middleware('permission:status_team_member,view_team_member')->name('team.toggle-status');
         Route::delete('/team/{admin}', [StaffController::class, 'destroy'])->middleware('permission:delete_team_member,view_team_member')->name('team.destroy');
         Route::post('/team/{admin}/assign-admin', [StaffController::class, 'assignAdmin'])->name('team.assign-admin');
+        Route::post('/team/{admin}/reset-password', [StaffController::class, 'resetPassword'])->middleware('admin.auth:super_admin')->name('team.reset-password');
 
         // 4. Candidates / Users
         Route::get('/users', [UserController::class, 'index'])->middleware('permission:view_users,view_all_users,add_users,status_users')->name('users.index');
+        Route::get('/users/bulk-template', [UserController::class, 'downloadBulkTemplate'])->middleware('permission:add_users')->name('users.bulk-template');
+        Route::post('/users/bulk-upload', [UserController::class, 'bulkStore'])->middleware('permission:add_users')->name('users.bulk-upload');
         Route::post('/users', [UserController::class, 'store'])->middleware('permission:add_users')->name('users.store');
         Route::post('/users/{user}/toggle-status', [UserController::class, 'toggleStatus'])->middleware('permission:status_users')->name('users.toggle-status');
+        Route::post('/users/{user}/referral', [UserController::class, 'updateReferral'])->middleware('permission:manage_referrals')->name('users.update-referral');
 
         // 5. Interviews
         Route::get('/interviews', [InterviewController::class, 'index'])->middleware('permission:view_interviews,view_all_interviews,schedule_interviews,status_interviews')->name('interviews.index');
@@ -295,6 +319,15 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('/interviews', [InterviewController::class, 'store'])->middleware('permission:schedule_interviews')->name('interviews.store');
         Route::post('/interviews/{interview}/status', [InterviewController::class, 'updateStatus'])->middleware('permission:status_interviews')->name('interviews.update-status');
         Route::post('/interviews/{interview}/remark', [InterviewController::class, 'updateRemark'])->middleware('permission:status_interviews')->name('interviews.update-remark');
+        Route::post('/interviews/{interview}/result', [InterviewController::class, 'updateResult'])->middleware('permission:status_interviews,update_application_status')->name('interviews.update-result');
+
+        // 5B. Offer Letters & Document Verification Pipeline
+        Route::get('/offer-letters', [OfferLetterController::class, 'index'])->middleware('permission:view_applications,view_all_applications,update_application_status,view_interviews,status_interviews')->name('offer-letters.index');
+        Route::post('/offer-letters/{application}/document-link', [OfferLetterController::class, 'generateDocumentLink'])->middleware('permission:update_application_status,status_interviews')->name('offer-letters.generate-link');
+        Route::post('/offer-letters/{application}/documents/review', [OfferLetterController::class, 'reviewDocuments'])->middleware('permission:update_application_status,status_interviews')->name('offer-letters.review-documents');
+        Route::post('/offer-letters/{application}/generate', [OfferLetterController::class, 'generateOffer'])->middleware('permission:update_application_status')->name('offer-letters.generate');
+        Route::post('/offer-letters/{application}/send-email', [OfferLetterController::class, 'sendOfferEmail'])->middleware('permission:update_application_status')->name('offer-letters.send-email');
+        Route::get('/offer-letters/{application}/download', [OfferLetterController::class, 'downloadPdf'])->middleware('permission:view_applications,view_all_applications,update_application_status')->name('offer-letters.download');
 
         // 6. Tasks Workflow
         Route::get('/tasks', [TaskController::class, 'index'])->middleware('permission:view_tasks,view_all_tasks,assign_tasks,status_tasks')->name('tasks.index');
@@ -305,15 +338,55 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/bulk', [BulkMessageController::class, 'index'])->middleware('permission:send_bulk_messages')->name('bulk.index');
         Route::post('/bulk/send', [BulkMessageController::class, 'send'])->name('bulk.send');
 
-        // 8. Companies
+        // 8. Employer Companies (for Job Posts)
         Route::get('/companies', [CompanyController::class, 'index'])->middleware('permission:view_companies,create_companies,edit_companies,status_companies,delete_companies')->name('companies.index');
         Route::post('/companies', [CompanyController::class, 'store'])->middleware('permission:create_companies')->name('companies.store');
         Route::put('/companies/{company}', [CompanyController::class, 'update'])->middleware('permission:edit_companies')->name('companies.update');
         Route::post('/companies/{company}/toggle-status', [CompanyController::class, 'toggleStatus'])->middleware('permission:status_companies')->name('companies.toggle-status');
         Route::delete('/companies/{company}', [CompanyController::class, 'destroy'])->middleware('permission:delete_companies')->name('companies.destroy');
 
+        // 8A. Client Companies & Area-Wise Multiple HRs Directory (Admin CRUD, Staff Read-Only + Filter)
+        Route::get('/client-companies', [ClientCompanyController::class, 'index'])->middleware('permission:view_client_companies,create_client_companies,edit_client_companies,status_client_companies,delete_client_companies')->name('client-companies.index');
+        Route::post('/client-companies', [ClientCompanyController::class, 'store'])->middleware('permission:create_client_companies')->name('client-companies.store');
+        Route::put('/client-companies/{clientCompany}', [ClientCompanyController::class, 'update'])->middleware('permission:edit_client_companies')->name('client-companies.update');
+        Route::post('/client-companies/{clientCompany}/toggle-status', [ClientCompanyController::class, 'toggleStatus'])->middleware('permission:status_client_companies')->name('client-companies.toggle-status');
+        Route::delete('/client-companies/{clientCompany}', [ClientCompanyController::class, 'destroy'])->middleware('permission:delete_client_companies')->name('client-companies.destroy');
+        Route::post('/client-companies/{clientCompany}/hrs', [ClientCompanyController::class, 'storeHr'])->middleware('permission:create_client_companies,edit_client_companies')->name('client-companies.hrs.store');
+        Route::delete('/client-companies/{clientCompany}/hrs/{hr}', [ClientCompanyController::class, 'destroyHr'])->middleware('permission:edit_client_companies,delete_client_companies')->name('client-companies.hrs.destroy');
+
+        // 8B. Recruiter Pipeline -> Lineup -> Pass -> Joining Form
+        Route::get('/recruiter-pipeline', [RecruiterPipelineController::class, 'index'])->middleware('permission:view_recruiter_pipeline,view_all_recruiter_pipeline,manage_joining_forms,export_recruiter_pipeline,view_interviews,view_all_interviews,schedule_interviews,status_interviews')->name('recruiter-pipeline.index');
+        Route::get('/recruiter-pipeline/export', [RecruiterPipelineController::class, 'export'])->middleware('permission:export_recruiter_pipeline,view_recruiter_pipeline,view_all_recruiter_pipeline,view_interviews,view_all_interviews')->name('recruiter-pipeline.export');
+        Route::post('/recruiter-pipeline/joinings', [RecruiterPipelineController::class, 'storeJoining'])->middleware('permission:manage_joining_forms,update_application_status,status_interviews')->name('recruiter-pipeline.joinings.store');
+        Route::put('/recruiter-pipeline/joinings/{joining}', [RecruiterPipelineController::class, 'updateJoining'])->middleware('permission:manage_joining_forms,update_application_status,status_interviews')->name('recruiter-pipeline.joinings.update');
+        Route::get('/recruiter-pipeline/joinings/{joining}/letter', [RecruiterPipelineController::class, 'downloadJoiningLetter'])->middleware('permission:view_recruiter_pipeline,view_all_recruiter_pipeline,manage_joining_forms,view_interviews,view_all_interviews')->name('recruiter-pipeline.joinings.letter');
+        Route::delete('/recruiter-pipeline/joinings/{joining}', [RecruiterPipelineController::class, 'destroyJoining'])->middleware('permission:manage_joining_forms')->name('recruiter-pipeline.joinings.destroy');
+
+        // 8C. Salary Slips & Experience Letters
+        Route::get('/hr-documents', [HrDocumentController::class, 'index'])->middleware('permission:view_hr_documents,create_hr_documents,email_hr_documents,delete_hr_documents,manage_hr_documents')->name('hr-documents.index');
+        Route::post('/hr-documents/salary-slips', [HrDocumentController::class, 'storeSalarySlip'])->middleware('permission:create_hr_documents,manage_hr_documents')->name('hr-documents.salary-slips.store');
+        Route::get('/hr-documents/salary-slips/{salarySlip}/download', [HrDocumentController::class, 'downloadSalarySlip'])->middleware('permission:view_hr_documents,create_hr_documents,email_hr_documents,manage_hr_documents')->name('hr-documents.salary-slips.download');
+        Route::post('/hr-documents/salary-slips/{salarySlip}/send-email', [HrDocumentController::class, 'sendSalarySlipEmail'])->middleware('permission:email_hr_documents,manage_hr_documents')->name('hr-documents.salary-slips.send-email');
+        Route::delete('/hr-documents/salary-slips/{salarySlip}', [HrDocumentController::class, 'destroySalarySlip'])->middleware('permission:delete_hr_documents,manage_hr_documents')->name('hr-documents.salary-slips.destroy');
+        Route::post('/hr-documents/experience-letters', [HrDocumentController::class, 'storeExperienceLetter'])->middleware('permission:create_hr_documents,manage_hr_documents')->name('hr-documents.experience-letters.store');
+        Route::get('/hr-documents/experience-letters/{experienceLetter}/download', [HrDocumentController::class, 'downloadExperienceLetter'])->middleware('permission:view_hr_documents,create_hr_documents,email_hr_documents,manage_hr_documents')->name('hr-documents.experience-letters.download');
+        Route::post('/hr-documents/experience-letters/{experienceLetter}/send-email', [HrDocumentController::class, 'sendExperienceLetterEmail'])->middleware('permission:email_hr_documents,manage_hr_documents')->name('hr-documents.experience-letters.send-email');
+        Route::delete('/hr-documents/experience-letters/{experienceLetter}', [HrDocumentController::class, 'destroyExperienceLetter'])->middleware('permission:delete_hr_documents,manage_hr_documents')->name('hr-documents.experience-letters.destroy');
+
+        // 8D. ATS Partners (Homepage Showcase)
+        Route::get('/partners', [AtsPartnerController::class, 'index'])->middleware('permission:view_partners,create_partners,edit_partners,status_partners,delete_partners,manage_partners')->name('partners.index');
+        Route::post('/partners', [AtsPartnerController::class, 'store'])->middleware('permission:create_partners,manage_partners')->name('partners.store');
+        Route::put('/partners/{partner}', [AtsPartnerController::class, 'update'])->middleware('permission:edit_partners,manage_partners')->name('partners.update');
+        Route::post('/partners/{partner}/toggle-status', [AtsPartnerController::class, 'toggleStatus'])->middleware('permission:status_partners,manage_partners')->name('partners.toggle-status');
+        Route::delete('/partners/{partner}', [AtsPartnerController::class, 'destroy'])->middleware('permission:delete_partners,manage_partners')->name('partners.destroy');
+
+        // 8E. Site & Social Settings (WhatsApp Channel + Social Media Links)
+        Route::get('/settings', [AdminSiteSettingController::class, 'index'])->middleware('permission:view_settings,edit_settings,manage_settings')->name('settings.index');
+        Route::put('/settings', [AdminSiteSettingController::class, 'update'])->middleware('permission:edit_settings,manage_settings')->name('settings.update');
+
         // 9. Categories & Subcategories
         Route::get('/categories', [CategoryController::class, 'index'])->middleware('permission:view_categories,create_categories,edit_categories,status_categories,delete_categories,view_subcategories,create_subcategories,edit_subcategories,status_subcategories,delete_subcategories')->name('categories.index');
+        Route::post('/categories/reorder', [CategoryController::class, 'reorder'])->middleware('permission:reorder_categories,edit_categories,create_categories')->name('categories.reorder');
         Route::post('/categories', [CategoryController::class, 'store'])->middleware('permission:create_categories')->name('categories.store');
         Route::put('/categories/{category}', [CategoryController::class, 'update'])->middleware('permission:edit_categories')->name('categories.update');
         Route::post('/categories/{category}/toggle-status', [CategoryController::class, 'toggleStatus'])->middleware('permission:status_categories')->name('categories.toggle-status');
@@ -341,6 +414,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/logs/export', [\App\Http\Controllers\Admin\AuditLogController::class, 'export'])->name('logs.export');
         Route::get('/logs/file-download', [\App\Http\Controllers\Admin\AuditLogController::class, 'downloadServerLog'])->name('logs.download-file');
         Route::post('/logs/clear-errors', [\App\Http\Controllers\Admin\AuditLogController::class, 'clearErrorLogs'])->name('logs.clear-errors');
+        Route::post('/logs/errors/{error}/resolve', [\App\Http\Controllers\Admin\AuditLogController::class, 'resolveError'])->name('logs.resolve-error');
         Route::post('/logs/clear-server-log', [\App\Http\Controllers\Admin\AuditLogController::class, 'clearServerLog'])->name('logs.clear-server-log');
 
     }); // Closing Authenticated Admin Group

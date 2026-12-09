@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Admin;
 use App\Models\AdminNotification;
+use App\Models\EmailLog;
 use App\Models\Interview;
 use App\Models\JobApplication;
 use App\Models\JobPost;
@@ -11,6 +12,7 @@ use App\Models\User;
 use App\Models\UserNotification;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Throwable;
 
 class MailService
@@ -24,6 +26,48 @@ class MailService
     public const ALIAS_NOTIFICATION = 'ats.notification@atstechnologyhiring.com';
     public const ALIAS_SUPPORT      = 'support@atstechnologyhiring.com';
     public const WEBSITE_URL        = 'https://atstechnologyhiring.com';
+
+    protected static bool $smtpFailed = false;
+
+    protected static function startEmailLog(string|array $to, string $subject, string $fromEmail, ?string $preview = null): ?EmailLog
+    {
+        try {
+            $toAddress = is_array($to) ? implode(', ', array_filter($to)) : trim((string) $to);
+            $firstEmail = is_array($to) ? (reset($to) ?: null) : $toAddress;
+            $userId = $firstEmail ? User::where('email', $firstEmail)->value('id') : null;
+            $req = function_exists('request') ? request() : null;
+
+            return EmailLog::create([
+                'uuid'       => (string) Str::uuid(),
+                'user_id'    => $userId,
+                'to'         => substr($toAddress, 0, 255),
+                'from'       => substr($fromEmail, 0, 255),
+                'subject'    => substr($subject, 0, 255),
+                'body_html'  => $preview ? substr($preview, 0, 4000) : null,
+                'status'     => 'in_process',
+                'ip'         => $req ? $req->ip() : null,
+                'user_agent' => $req ? substr((string) $req->userAgent(), 0, 255) : null,
+            ]);
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
+
+    protected static function finishEmailLog(?EmailLog $log, bool $sent, ?string $error = null): void
+    {
+        if (!$log) {
+            return;
+        }
+        try {
+            $log->update([
+                'status'        => $sent ? 'sent' : 'failed',
+                'sent_at'       => $sent ? now() : null,
+                'error_message' => $error ? substr($error, 0, 2000) : null,
+            ]);
+        } catch (Throwable $e) {
+            // Never fail mail flow over log update
+        }
+    }
 
     public static function getMainEmail(): string
     {
@@ -66,7 +110,8 @@ class MailService
         }
 
         $fromEmail = $fromEmail ?: self::getMainEmail();
-        $fromName  = $fromName ?: config('mail.from.name', 'Ats Technology Hiring');
+        $fromName  = $fromName ?: config('mail.from.name', 'ATS TECHNOLOGY PVT LTD');
+        $emailLog  = self::startEmailLog($to, $subject, $fromEmail, strip_tags($htmlBody));
 
         try {
             Mail::html($htmlBody, function ($message) use ($to, $subject, $recipientName, $fromEmail, $fromName) {
@@ -79,9 +124,11 @@ class MailService
                 $message->subject($subject);
             });
 
+            self::finishEmailLog($emailLog, true);
             Log::info("MailService: Raw HTML email sent to " . (is_array($to) ? json_encode($to) : $to) . " from {$fromEmail} | Subject: {$subject}");
             return true;
         } catch (Throwable $e) {
+            self::finishEmailLog($emailLog, false, $e->getMessage());
             Log::error("MailService: Failed sending raw HTML email to " . (is_array($to) ? json_encode($to) : $to) . " | Error: " . $e->getMessage());
             return false;
         }
@@ -97,22 +144,37 @@ class MailService
         array $viewData = [],
         ?string $recipientName = null,
         ?string $fromEmail = null,
-        ?string $fromName = null
+        ?string $fromName = null,
+        array $attachments = []
     ): bool {
         if (empty($to)) {
             return false;
         }
 
         $fromEmail = $fromEmail ?: self::getMainEmail();
-        $fromName  = $fromName ?: config('mail.from.name', 'Ats Technology Hiring');
+        $fromName  = $fromName ?: config('mail.from.name', 'ATS TECHNOLOGY PVT LTD');
+
+        if (self::$smtpFailed) {
+            $skipMsg = "Skipped email [{$view}] because prior SMTP connection failed in this request.";
+            $skipLog = self::startEmailLog($to, $subject, $fromEmail, "Template: {$view}");
+            self::finishEmailLog($skipLog, false, $skipMsg);
+            Log::warning("MailService: Skipping email [{$view}] because prior SMTP connection failed in this request.");
+            return false;
+        }
+
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(60);
+        }
 
         // Automatically inject websiteUrl
         if (!isset($viewData['websiteUrl'])) {
             $viewData['websiteUrl'] = self::getWebsiteUrl();
         }
 
+        $emailLog = self::startEmailLog($to, $subject, $fromEmail, "Template: {$view}");
+
         try {
-            Mail::send($view, $viewData, function ($message) use ($to, $subject, $recipientName, $fromEmail, $fromName) {
+            Mail::send($view, $viewData, function ($message) use ($to, $subject, $recipientName, $fromEmail, $fromName, $attachments) {
                 if (is_array($to)) {
                     $message->to($to);
                 } else {
@@ -120,12 +182,27 @@ class MailService
                 }
                 $message->from($fromEmail, $fromName);
                 $message->subject($subject);
+
+                foreach ($attachments as $att) {
+                    if (!empty($att['path']) && file_exists($att['path'])) {
+                        $message->attach($att['path'], [
+                            'as'   => $att['as'] ?? basename($att['path']),
+                            'mime' => $att['mime'] ?? 'application/pdf',
+                        ]);
+                    }
+                }
             });
 
+            self::finishEmailLog($emailLog, true);
             Log::info("MailService: View email [{$view}] sent to " . (is_array($to) ? json_encode($to) : $to) . " from {$fromEmail} | Subject: {$subject}");
             return true;
         } catch (Throwable $e) {
-            Log::error("MailService: Failed sending view email [{$view}] to " . (is_array($to) ? json_encode($to) : $to) . " | Error: " . $e->getMessage());
+            $msg = $e->getMessage();
+            self::finishEmailLog($emailLog, false, $msg);
+            if (stripos($msg, 'Authentication failed') !== false || stripos($msg, 'Connection could not be established') !== false || stripos($msg, 'timeout') !== false) {
+                self::$smtpFailed = true;
+            }
+            Log::error("MailService: Failed sending view email [{$view}] to " . (is_array($to) ? json_encode($to) : $to) . " | Error: " . $msg);
             return false;
         }
     }
@@ -292,7 +369,7 @@ class MailService
                 ],
                 $candidateName,
                 self::getFromNoReply(),
-                'Ats Technology Hiring'
+                'ATS TECHNOLOGY PVT LTD'
             );
         }
 
@@ -354,7 +431,7 @@ class MailService
 
         self::sendViewEmail(
             $user->email,
-            "Security Alert: Welcome Back! New Login to your ATS Account",
+            "Security Alert: Welcome Back! New Login to your ATS TECHNOLOGY PVT LTD Account",
             'emails.candidate_login_alert',
             [
                 'candidateName' => $candidateName,
@@ -368,7 +445,7 @@ class MailService
             ],
             $candidateName,
             self::getFromNoReply(),
-            'Ats Technology Hiring - Security'
+            'ATS TECHNOLOGY PVT LTD - Security'
         );
     }
 
@@ -466,7 +543,12 @@ class MailService
                     'type'     => 'job_created',
                     'title'    => "Job Created: {$job->title}",
                     'body'     => "Your job posting for {$job->title} at {$companyName} was created successfully.",
-                    'data'     => ['job_id' => $job->id, 'uuid' => $job->uuid],
+                    'data'     => [
+                        'job_id'     => $job->id,
+                        'job_uuid'   => $job->uuid,
+                        'uuid'       => $job->uuid,
+                        'action_url' => url('/admin/jobs?job=' . urlencode($job->uuid)),
+                    ],
                 ]);
             } catch (Throwable $e) {}
         }
@@ -482,7 +564,7 @@ class MailService
                     'recipientName'  => $job->assignedMember->name,
                     'headerSubtitle' => 'Job Assigned to Your Queue',
                     'messageIntro'   => "You have been assigned as the coordinator for '{$job->title}' at {$companyName}.",
-                    'actionUrl'      => url('/admin/jobs'),
+                    'actionUrl'      => url('/admin/jobs?job=' . urlencode($job->uuid)),
                 ],
                 $job->assignedMember->name,
                 self::getFromNotification(),
@@ -495,7 +577,12 @@ class MailService
                     'type'     => 'job_assigned',
                     'title'    => "Job Assigned: {$job->title}",
                     'body'     => "You have been assigned to handle {$job->title} at {$companyName}.",
-                    'data'     => ['job_id' => $job->id, 'uuid' => $job->uuid],
+                    'data'     => [
+                        'job_id'     => $job->id,
+                        'job_uuid'   => $job->uuid,
+                        'uuid'       => $job->uuid,
+                        'action_url' => url('/admin/jobs?job=' . urlencode($job->uuid)),
+                    ],
                 ]);
             } catch (Throwable $e) {}
         }
@@ -597,7 +684,12 @@ class MailService
                     'type'     => 'new_application',
                     'title'    => "New Applicant: {$candidateName}",
                     'body'     => "{$candidateName} applied for your posting '{$jobTitle}'.",
-                    'data'     => ['application_id' => $application->id, 'job_id' => $application->job_id],
+                    'data'     => [
+                        'application_id'   => $application->id,
+                        'application_uuid' => $application->uuid,
+                        'job_id'           => $application->job_id,
+                        'action_url'       => url('/admin/applications?application=' . urlencode($application->uuid)),
+                    ],
                 ]);
             } catch (Throwable $e) {}
         }
@@ -621,7 +713,7 @@ class MailService
                         'candidateSkills'     => $application->candidate_skills,
                         'jobTitle'            => $jobTitle,
                         'companyName'         => $companyName,
-                        'actionUrl'           => url('/admin/applications'),
+                        'actionUrl'           => url('/admin/applications?application=' . urlencode($application->uuid)),
                     ],
                     $assignee->name,
                     self::getFromNotification(),
@@ -635,7 +727,12 @@ class MailService
                     'type'     => 'new_application_assigned',
                     'title'    => "New Assigned Application: {$candidateName}",
                     'body'     => "{$candidateName} applied for assigned job '{$jobTitle}'.",
-                    'data'     => ['application_id' => $application->id, 'job_id' => $application->job_id],
+                    'data'     => [
+                        'application_id'   => $application->id,
+                        'application_uuid' => $application->uuid,
+                        'job_id'           => $application->job_id,
+                        'action_url'       => url('/admin/applications?application=' . urlencode($application->uuid)),
+                    ],
                 ]);
             } catch (Throwable $e) {}
         }
@@ -645,16 +742,17 @@ class MailService
             "New Job Application: {$candidateName} applied for {$jobTitle}",
             "{$candidateName} ({$candidateEmail}, {$candidatePhone}) submitted an application for {$jobTitle} at {$companyName}.",
             [
-                'type'           => 'new_application',
-                'application_id' => $application->id,
-                'job_id'         => $application->job_id,
-                'candidate_name' => $candidateName,
-                'candidate_email'=> $candidateEmail,
-                'job_title'      => $jobTitle,
-                'company'        => $companyName,
-                'status'         => $application->status,
+                'type'             => 'new_application',
+                'application_id'   => $application->id,
+                'application_uuid' => $application->uuid,
+                'job_id'           => $application->job_id,
+                'candidate_name'   => $candidateName,
+                'candidate_email'  => $candidateEmail,
+                'job_title'        => $jobTitle,
+                'company'          => $companyName,
+                'status'           => $application->status,
             ],
-            url('/admin/applications')
+            url('/admin/applications?application=' . urlencode($application->uuid))
         );
     }
 
@@ -711,20 +809,22 @@ class MailService
         }
 
         // 3. Super Admin Notified (ONLY if Super Admin did NOT perform this update)
+        $adminAppUrl = url('/admin/applications?application=' . urlencode($application->uuid));
         if (!$actorIsSuperAdmin) {
             self::notifySuperAdmin(
                 "Status Update: {$candidateName} -> " . ucwords(str_replace('_', ' ', $newStatus)),
                 "Application of {$candidateName} for {$jobTitle} at {$companyName} updated to '{$newStatus}'." . ($comments ? " Notes: {$comments}" : ""),
                 [
-                    'type'           => 'application_status_update',
-                    'application_id' => $application->id,
-                    'job_id'         => $application->job_id,
-                    'candidate_name' => $candidateName,
-                    'job_title'      => $jobTitle,
-                    'new_status'     => $newStatus,
-                    'reviewer_id'    => $actorId ?? 'System',
+                    'type'             => 'application_status_update',
+                    'application_id'   => $application->id,
+                    'application_uuid' => $application->uuid,
+                    'job_id'           => $application->job_id,
+                    'candidate_name'   => $candidateName,
+                    'job_title'        => $jobTitle,
+                    'new_status'       => $newStatus,
+                    'reviewer_id'      => $actorId ?? 'System',
                 ],
-                url('/admin/applications')
+                $adminAppUrl
             );
         }
 
@@ -736,13 +836,14 @@ class MailService
                 "Application Status: {$candidateName} -> " . ucwords(str_replace('_', ' ', $newStatus)),
                 "{$candidateName}'s application for {$jobTitle} is now " . ucwords(str_replace('_', ' ', $newStatus)) . ($comments ? " Notes: {$comments}" : ""),
                 [
-                    'type'           => 'application_status_update',
-                    'application_id' => $application->id,
-                    'job_id'         => $application->job_id,
-                    'status'         => $newStatus,
+                    'type'             => 'application_status_update',
+                    'application_id'   => $application->id,
+                    'application_uuid' => $application->uuid,
+                    'job_id'           => $application->job_id,
+                    'status'           => $newStatus,
                 ],
                 true,
-                url('/admin/applications')
+                $adminAppUrl
             );
         }
 
@@ -754,13 +855,14 @@ class MailService
                 "Assigned Applicant Status: {$candidateName} -> " . ucwords(str_replace('_', ' ', $newStatus)),
                 "Assigned candidate {$candidateName}'s application for {$jobTitle} was updated to " . ucwords(str_replace('_', ' ', $newStatus)) . ($comments ? " Notes: {$comments}" : ""),
                 [
-                    'type'           => 'application_status_update',
-                    'application_id' => $application->id,
-                    'job_id'         => $application->job_id,
-                    'status'         => $newStatus,
+                    'type'             => 'application_status_update',
+                    'application_id'   => $application->id,
+                    'application_uuid' => $application->uuid,
+                    'job_id'           => $application->job_id,
+                    'status'           => $newStatus,
                 ],
                 true,
-                url('/admin/applications')
+                $adminAppUrl
             );
         }
     }
@@ -829,6 +931,14 @@ class MailService
         }
 
         // 1. Candidate Push & In-app Notification
+        $interviewUuid = ($interviewOrApplication instanceof Interview) ? $interviewOrApplication->uuid : null;
+        $interviewActionUrl = $interviewUuid
+            ? url('/admin/interviews?interview=' . urlencode($interviewUuid))
+            : url('/admin/interviews');
+        $candidateAppUrl = ($interviewOrApplication instanceof JobApplication)
+            ? url('/my-applications?application=' . urlencode($interviewOrApplication->uuid))
+            : ($applicationId ? url('/my-applications?application=' . urlencode((string) (JobApplication::where('id', $applicationId)->value('uuid') ?? $applicationId))) : url('/my-applications'));
+
         if ($candidateUser) {
             try {
                 PushNotificationService::sendToUser(
@@ -838,12 +948,13 @@ class MailService
                     [
                         'type'           => 'interview',
                         'application_id' => $applicationId,
+                        'interview_uuid' => $interviewUuid,
                         'job_title'      => $jobTitle,
                         'company'        => $companyName,
                         'date_time'      => $interviewDateTime,
                     ],
                     'interview',
-                    '/my-applications'
+                    $candidateAppUrl
                 );
             } catch (Throwable $e) {
                 Log::warning("MailService: Interview push failed: " . $e->getMessage());
@@ -882,6 +993,7 @@ class MailService
             "Interview scheduled for {$candidateName} ({$candidatePhone}) on {$interviewDateTime} via {$interviewMode} for {$jobTitle} at {$companyName}.",
             [
                 'type'               => 'interview_scheduled',
+                'interview_uuid'     => $interviewUuid,
                 'candidate_name'     => $candidateName,
                 'candidate_phone'    => $candidatePhone,
                 'job_title'          => $jobTitle,
@@ -890,7 +1002,7 @@ class MailService
                 'interview_mode'     => $interviewMode,
                 'interviewer'        => $interviewer,
             ],
-            url('/admin/interviews')
+            $interviewActionUrl
         );
 
         // 4. Creator Admin Notification (if not Super Admin)
@@ -903,9 +1015,9 @@ class MailService
                 $job->creator,
                 "Interview Scheduled: {$candidateName} for {$jobTitle}",
                 "Interview scheduled with candidate {$candidateName} on {$interviewDateTime}.",
-                ['interview_datetime' => $interviewDateTime, 'job_id' => $job->id],
+                ['type' => 'interview_scheduled', 'interview_datetime' => $interviewDateTime, 'interview_uuid' => $interviewUuid, 'job_id' => $job->id],
                 true,
-                url('/admin/interviews')
+                $interviewActionUrl
             );
         }
 
@@ -936,7 +1048,7 @@ class MailService
                         'interviewAddress'  => $interviewAddress,
                         'round'             => $round,
                         'instructions'      => $instructions,
-                        'actionUrl'         => url('/admin/interviews'),
+                        'actionUrl'         => $interviewActionUrl,
                     ],
                     $interviewerAdmin->name,
                     self::getFromNotification(),
@@ -950,7 +1062,12 @@ class MailService
                     'type'     => 'interview_assigned',
                     'title'    => "Interview Assigned: {$candidateName}",
                     'body'     => "You are assigned to conduct {$candidateName}'s interview for {$jobTitle} on {$interviewDateTime}.",
-                    'data'     => ['application_id' => $applicationId, 'candidate_name' => $candidateName],
+                    'data'     => [
+                        'application_id' => $applicationId,
+                        'interview_uuid' => $interviewUuid,
+                        'candidate_name' => $candidateName,
+                        'action_url'     => $interviewActionUrl,
+                    ],
                 ]);
             } catch (Throwable $e) {}
         }
@@ -969,11 +1086,12 @@ class MailService
             [
                 'type'           => 'interview_status_update',
                 'interview_id'   => $interview->id,
+                'interview_uuid' => $interview->uuid,
                 'candidate_name' => $interview->candidate_name,
                 'job_title'      => $interview->job_title,
                 'new_status'     => $newStatus,
             ],
-            url('/admin/interviews')
+            url('/admin/interviews?interview=' . urlencode($interview->uuid))
         );
     }
 
@@ -1034,7 +1152,7 @@ class MailService
     /**
      * TRIGGER 8: Job Offer Letter / Selection Event.
      */
-    public static function sendOfferLetter(JobApplication $application, array $offerDetails = []): void
+    public static function sendOfferLetter(JobApplication $application, array $offerDetails = []): bool
     {
         $application->loadMissing(['candidate', 'jobPost.creator', 'jobPost.companyRelation']);
 
@@ -1055,6 +1173,9 @@ class MailService
         $terms          = $offerDetails['terms'] ?? ($application->offer_terms ?: null);
 
         // 1. Candidate Push & In-app
+        $candOfferUrl = url('/my-applications?application=' . urlencode($application->uuid));
+        $adminOfferUrl = url('/admin/offer-letters?application=' . urlencode($application->uuid));
+
         if ($candidate) {
             try {
                 PushNotificationService::sendToUser(
@@ -1062,23 +1183,38 @@ class MailService
                     "Congratulations! Official Job Offer Letter 🏆",
                     "You have been offered the position of {$designation} at {$companyName} ({$package}). View your official offer letter!",
                     [
-                        'type'           => 'offer_extended',
-                        'application_id' => $application->id,
-                        'designation'    => $designation,
-                        'package'        => $package,
-                        'joining_date'   => $joiningDate,
+                        'type'             => 'offer_extended',
+                        'application_id'   => $application->id,
+                        'application_uuid' => $application->uuid,
+                        'designation'      => $designation,
+                        'package'          => $package,
+                        'joining_date'     => $joiningDate,
                     ],
-                    'shortlisted',
-                    '/my-applications'
+                    'offer_letter',
+                    $candOfferUrl
                 );
             } catch (Throwable $e) {
                 Log::warning("MailService: Push failed on offer letter: " . $e->getMessage());
             }
         }
 
-        // 2. Candidate Formal Offer Letter Email
+        // 2. Candidate Formal Offer Letter Email (with PDF attachment if generated)
+        $attachments = [];
+        $relativePdfPath = $offerDetails['pdf_path'] ?? $application->offer_letter_path;
+        if (!empty($relativePdfPath)) {
+            $fullPdfPath = storage_path('app/public/' . ltrim($relativePdfPath, '/'));
+            if (file_exists($fullPdfPath)) {
+                $attachments[] = [
+                    'path' => $fullPdfPath,
+                    'as'   => 'Offer-Letter-' . \Illuminate\Support\Str::slug($candidateName) . '.pdf',
+                    'mime' => 'application/pdf',
+                ];
+            }
+        }
+
+        $candidateMailSent = false;
         if (!empty($candidateEmail)) {
-            self::sendViewEmail(
+            $candidateMailSent = self::sendViewEmail(
                 $candidateEmail,
                 "Official Job Offer: {$designation} at {$companyName} 🏆",
                 'emails.offer_letter_candidate',
@@ -1092,29 +1228,31 @@ class MailService
                     'workLocation'  => $workLocation,
                     'facilities'    => is_array($facilities) ? $facilities : (json_decode($facilities, true) ?: []),
                     'terms'         => $terms,
-                    'actionUrl'     => url('/my-applications'),
+                    'actionUrl'     => $candOfferUrl,
                 ],
                 $candidateName,
                 self::getFromNotification(),
-                'ATS Notifications'
+                'ATS Notifications',
+                $attachments
             );
         }
 
         // 3. Super Admin ALWAYS Notified
         self::notifySuperAdmin(
             "Candidate Offer Issued: {$candidateName} for {$designation}",
-            "Formal offer letter sent to {$candidateName} ({$candidateEmail}) for {$designation} at {$companyName}. Package: {$package}, Joining: {$joiningDate}.",
+            "Formal offer letter generated for {$candidateName} ({$candidateEmail}) for {$designation} at {$companyName}. Package: {$package}, Joining: {$joiningDate}.",
             [
-                'type'           => 'offer_extended',
-                'application_id' => $application->id,
-                'candidate_name' => $candidateName,
-                'designation'    => $designation,
-                'company'        => $companyName,
-                'package'        => $package,
-                'joining_date'   => $joiningDate,
-                'work_location'  => $workLocation,
+                'type'             => 'offer_extended',
+                'application_id'   => $application->id,
+                'application_uuid' => $application->uuid,
+                'candidate_name'   => $candidateName,
+                'designation'      => $designation,
+                'company'          => $companyName,
+                'package'          => $package,
+                'joining_date'     => $joiningDate,
+                'work_location'    => $workLocation,
             ],
-            url('/admin/applications')
+            url('/admin/offer-letters?application=' . urlencode($application->uuid))
         );
 
         // 4. Job Creator Admin Notified (if not Super Admin)
@@ -1122,18 +1260,75 @@ class MailService
         if ($creator && !$creator->isSuperAdmin()) {
             self::notifyAdmin(
                 $creator,
-                "Offer Letter Sent: {$candidateName} for {$designation}",
-                "Formal offer letter has been released to {$candidateName} for {$designation} at {$companyName}.",
+                "Offer Letter Issued: {$candidateName} for {$designation}",
+                "Formal offer letter has been prepared for {$candidateName} for {$designation} at {$companyName}.",
                 [
-                    'type'           => 'offer_extended',
-                    'application_id' => $application->id,
-                    'candidate_name' => $candidateName,
-                    'designation'    => $designation,
-                    'package'        => $package,
-                    'joining_date'   => $joiningDate,
+                    'type'             => 'offer_extended',
+                    'application_id'   => $application->id,
+                    'application_uuid' => $application->uuid,
+                    'candidate_name'   => $candidateName,
+                    'designation'      => $designation,
+                    'package'          => $package,
+                    'joining_date'     => $joiningDate,
                 ],
                 true,
-                url('/admin/applications')
+                url('/admin/offer-letters?application=' . urlencode($application->uuid))
+            );
+        }
+
+        return $candidateMailSent;
+    }
+
+    /**
+     * Notify candidate with their secure Document Upload Link after passing the interview.
+     */
+    public static function sendDocumentUploadLink(JobApplication $application, string $uploadUrl, bool $notifyInApp = true): void
+    {
+        $application->loadMissing(['candidate', 'jobPost.companyRelation']);
+
+        $candidate = $application->candidate ?? ($application->candidate_uuid ? User::where('uuid', $application->candidate_uuid)->first() : User::find($application->candidate_id));
+        $job = $application->jobPost ?: $application->job;
+
+        $candidateName = $application->candidate_name ?: ($candidate?->full_name ?: 'Candidate');
+        $candidateEmail = $application->candidate_email ?: $candidate?->email;
+        $jobTitle = $job?->title ?: 'Applied Position';
+        $companyName = $job?->company ?: ($job?->companyRelation?->name ?? 'ATS Partner');
+
+        if ($notifyInApp && $candidate) {
+            try {
+                PushNotificationService::sendToUser(
+                    $candidate,
+                    "Interview Passed! Upload Documents 📄",
+                    "Congratulations! You passed the interview for {$jobTitle} at {$companyName}. Please upload your verification documents to receive your Offer Letter.",
+                    [
+                        'type'             => 'document_upload_requested',
+                        'application_id'   => $application->id,
+                        'application_uuid' => $application->uuid,
+                        'upload_url'       => $uploadUrl,
+                    ],
+                    'shortlisted',
+                    $uploadUrl
+                );
+            } catch (Throwable $e) {
+                Log::warning("MailService: Push failed on sendDocumentUploadLink: " . $e->getMessage());
+            }
+        }
+
+        if (!empty($candidateEmail)) {
+            self::sendViewEmail(
+                $candidateEmail,
+                "Interview Passed – Upload Verification Documents for {$jobTitle} ({$companyName})",
+                'emails.document_upload_link',
+                [
+                    'candidateName'     => $candidateName,
+                    'jobTitle'          => $jobTitle,
+                    'companyName'       => $companyName,
+                    'uploadUrl'         => $uploadUrl,
+                    'requiredDocuments' => $application->getRequiredDocumentsList(),
+                ],
+                $candidateName,
+                self::getFromNotification(),
+                'ATS Notifications'
             );
         }
     }
@@ -1154,7 +1349,7 @@ class MailService
         // 1. Send Login Credentials to New Staff Member
         self::sendViewEmail(
             $staff->email,
-            "Welcome to the ATS Team! Your Login Credentials 🚀",
+            "Welcome to ATS TECHNOLOGY PVT LTD! Your Login Credentials 🚀",
             'emails.staff_created',
             [
                 'staff'         => $staff,
@@ -1167,7 +1362,7 @@ class MailService
             ],
             $staffName,
             self::getFromNoReply(),
-            'Ats Technology Hiring - Admin Team'
+            'ATS TECHNOLOGY PVT LTD - Admin Team'
         );
 
         // 2. Super Admin ALWAYS Notified
@@ -1183,6 +1378,38 @@ class MailService
                 'created_by' => $createdByName ?: 'Administrator',
             ],
             url('/admin/team')
+        );
+    }
+
+    /**
+     * Send new temporary password email when Super Admin resets an Admin/Team Member password.
+     */
+    public static function sendStaffPasswordReset(Admin $staff, string $plainPassword, ?string $resetByName = null): void
+    {
+        if (empty($staff->email)) {
+            return;
+        }
+
+        $loginUrl = url('/admin/login');
+        $staffName = $staff->name ?: 'Team Member';
+        $roleLabel = str_replace('_', ' ', ucwords($staff->role, '_'));
+
+        self::sendViewEmail(
+            $staff->email,
+            "Password Reset by Super Admin - ATS TECHNOLOGY PVT LTD 🔐",
+            'emails.staff_password_reset',
+            [
+                'staff'         => $staff,
+                'staffName'     => $staffName,
+                'plainPassword' => $plainPassword,
+                'roleLabel'     => $roleLabel,
+                'loginUrl'      => $loginUrl,
+                'resetByName'   => $resetByName ?: 'Super Admin',
+                'websiteUrl'    => self::getWebsiteUrl(),
+            ],
+            $staffName,
+            self::getFromNoReply(),
+            'ATS TECHNOLOGY PVT LTD - Security'
         );
     }
 }

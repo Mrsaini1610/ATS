@@ -10,31 +10,14 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
-use Kreait\Firebase\Factory;
 use Throwable;
 use App\Services\MailService;
 use App\Services\AuditLogService;
+use App\Services\OtpService;
+use App\Services\PushNotificationService;
 
 class AuthController extends Controller
 {
-    protected $firebaseAuth;
-
-    public function __construct()
-    {
-        $serviceAccountPath = storage_path('app/firebase-auth.json');
-
-        if (file_exists($serviceAccountPath)) {
-            try {
-                $this->firebaseAuth = (new Factory)
-                    ->withServiceAccount($serviceAccountPath)
-                    ->createAuth();
-            } catch (Throwable $e) {
-                Log::warning('Firebase Auth initialization error in Api\AuthController: ' . $e->getMessage());
-                $this->firebaseAuth = null;
-            }
-        }
-    }
-
     /**
      * Clean and normalize Indian mobile number to 10 digits.
      */
@@ -56,9 +39,9 @@ class AuthController extends Controller
     }
 
     /**
-     * Step 1: Request OTP via Firebase REST API
+     * Step 1: Request OTP via SMS Gateway (MSG91)
      */
-    public function sendOtp(Request $request)
+    public function sendOtp(Request $request, OtpService $otpService)
     {
         $ip = $request->ip();
         $ipKey = 'api-send-otp-ip:' . $ip;
@@ -102,53 +85,27 @@ class AuthController extends Controller
         RateLimiter::hit($ipKey, 60);
         RateLimiter::hit($phoneKey, 60);
 
-        $phoneNumber = '+91' . $phone;
-        $apiKey = config('services.firebase.api_key') ?: env('VITE_FIREBASE_API_KEY');
+        $result = $otpService->sendOtp($phone);
 
-        if (!$apiKey) {
-            Log::error('Firebase API key configuration is missing.');
+        if ($result['status']) {
             return response()->json([
-                'status'  => false,
-                'message' => 'Unable to send verification code. Please try again later.',
-            ], 500);
+                'status'      => true,
+                'message'     => 'Verification code sent successfully.',
+                'phone'       => $phone,
+                'sessionInfo' => $result['sessionId'],
+            ], 200);
         }
 
-        try {
-            $response = Http::withoutVerifying()
-                ->timeout(15)
-                ->post("https://identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key={$apiKey}", [
-                    'phoneNumber' => $phoneNumber,
-                ]);
-
-            if ($response->successful()) {
-                return response()->json([
-                    'status'      => true,
-                    'message'     => 'Verification code sent successfully.',
-                    'phone'       => $phone,
-                    'sessionInfo' => $response->json('sessionInfo'),
-                ], 200);
-            }
-
-            // 3. Generic Error message (prevent leaking Firebase details)
-            Log::warning('Firebase sendOtp error for IP ' . $ip . ' / Phone ' . $phone . ': ' . $response->body());
-            return response()->json([
-                'status'  => false,
-                'message' => 'Unable to send verification code. Please verify your mobile number and try again.',
-            ], 400);
-
-        } catch (Throwable $e) {
-            Log::error('API sendOtp exception for IP ' . $ip . ': ' . $e->getMessage());
-            return response()->json([
-                'status'  => false,
-                'message' => 'An unexpected error occurred. Please try again later.',
-            ], 500);
-        }
+        return response()->json([
+            'status'  => false,
+            'message' => $result['message'] ?? 'Unable to send verification code. Please verify your mobile number and try again.',
+        ], 400);
     }
 
     /**
      * Step 2: Verify OTP via sessionInfo + code & Auto-Register/Login
      */
-    public function verifyOtp(Request $request)
+    public function verifyOtp(Request $request, OtpService $otpService)
     {
         $ip = $request->ip();
         $ipKey = 'api-verify-otp-ip:' . $ip;
@@ -174,24 +131,28 @@ class AuthController extends Controller
             ], 429);
         }
 
+        $rawReferralCode = trim((string) ($request->input('referral_code') ?? $request->input('referralCode') ?? ''));
+
         $validator = Validator::make([
-            'phone'       => $phone,
-            'sessionInfo' => $request->input('sessionInfo'),
-            'code'        => $request->input('code'),
-            'device_id'   => $request->input('device_id') ?? $request->input('deviceId'),
-            'fcm_token'   => $request->input('fcm_token') ?? $request->input('fcmToken'),
+            'phone'         => $phone,
+            'sessionInfo'   => $request->input('sessionInfo'),
+            'code'          => $request->input('code'),
+            'referral_code' => $rawReferralCode !== '' ? $rawReferralCode : null,
+            'device_id'     => $request->input('device_id') ?? $request->input('deviceId'),
+            'fcm_token'     => $request->input('fcm_token') ?? $request->input('fcmToken'),
         ], [
-            'phone'       => ['required', 'string', 'regex:/^[6-9]\d{9}$/'],
-            'sessionInfo' => ['required', 'string', 'max:1000'],
-            'code'        => ['required', 'digits:6'],
-            'device_id'   => ['nullable', 'string', 'max:100'],
-            'fcm_token'   => ['nullable', 'string', 'max:500'],
+            'phone'         => ['required', 'string', 'regex:/^[6-9]\d{9}$/'],
+            'sessionInfo'   => ['required', 'string', 'max:1000'],
+            'code'          => ['required', 'string', 'regex:/^\d{4,6}$/'],
+            'referral_code' => ['nullable', 'string', 'max:32'],
+            'device_id'     => ['nullable', 'string', 'max:100'],
+            'fcm_token'     => ['nullable', 'string', 'max:500'],
         ], [
             'phone.required'       => 'Mobile number is required.',
             'phone.regex'          => 'Please provide a valid 10-digit Indian mobile number.',
             'sessionInfo.required' => 'Session information is required.',
             'code.required'        => 'OTP code is required.',
-            'code.digits'          => 'OTP code must be 6 digits.',
+            'code.regex'           => 'OTP code must be 4 to 6 digits.',
         ]);
 
         if ($validator->fails()) {
@@ -203,53 +164,34 @@ class AuthController extends Controller
             ], 422);
         }
 
-        $sessionInfo = $request->input('sessionInfo');
-        $code        = $request->input('code');
-        $apiKey      = config('services.firebase.api_key') ?: env('VITE_FIREBASE_API_KEY');
-
-        if (!$apiKey) {
-            Log::error('Firebase API key configuration is missing.');
-            return response()->json([
-                'status'  => false,
-                'message' => 'Unable to verify code at this time. Please try again later.'
-            ], 500);
+        $referredAdmin = null;
+        if ($rawReferralCode !== '') {
+            $referredAdmin = \App\Models\Admin::findByReferralCode($rawReferralCode);
+            if (!$referredAdmin) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Invalid referral code. Please enter a valid Admin/Team referral code or leave it blank.',
+                    'errors'  => ['referral_code' => ['Invalid referral code.']],
+                ], 422);
+            }
         }
 
+        $sessionInfo = $request->input('sessionInfo');
+        $code        = $request->input('code');
+
         try {
-            // 3. Internally Exchange sessionInfo + OTP Code for Firebase ID Token
-            $response = Http::withoutVerifying()
-                ->timeout(15)
-                ->post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber?key={$apiKey}", [
-                    'sessionInfo' => $sessionInfo,
-                    'code'        => (string) $code,
-                ]);
+            // Verify code against session via MSG91
+            $verifyResult = $otpService->verifyOtp($sessionInfo, $code, $phone);
 
-            if (!$response->successful()) {
+            if (!$verifyResult['status']) {
                 RateLimiter::hit($ipKey, 60);
                 if (!empty($phone)) {
                     RateLimiter::hit($phoneKey, 60);
                 }
 
-                Log::warning('Firebase verifyOtp failure for IP ' . $ip . ' / Phone ' . $phone . ': ' . $response->body());
                 return response()->json([
                     'status'  => false,
-                    'message' => 'Invalid or expired verification code. Please check and try again.',
-                ], 400);
-            }
-
-            $firebasePhone  = $response->json('phoneNumber');
-            $formattedPhone = '+91' . $phone;
-
-            if ($firebasePhone !== $formattedPhone) {
-                RateLimiter::hit($ipKey, 60);
-                if (!empty($phone)) {
-                    RateLimiter::hit($phoneKey, 60);
-                }
-
-                Log::warning('Firebase verifyOtp phone mismatch for IP ' . $ip);
-                return response()->json([
-                    'status'  => false,
-                    'message' => 'Verification failed. Please check your details and try again.',
+                    'message' => $verifyResult['message'] ?? 'Invalid or expired verification code. Please check and try again.',
                 ], 400);
             }
 
@@ -261,25 +203,55 @@ class AuthController extends Controller
             $user = User::where('phone', $phone)->first();
             $isNewUser = false;
 
+            $lat = $request->input('latitude');
+            $lng = $request->input('longitude');
+            $reqCity = $request->input('city');
+            $reqArea = $request->input('area');
+
             if (!$user) {
                 $user = User::create([
-                    'phone'               => $phone,
-                    'username'            => 'user_' . $phone,
-                    'registered_from'     => 'app',
-                    'is_profile_complete' => false,
-                    'app_is_online'       => true,
-                    'app_last_active'     => now(),
-                    'is_online'           => true,
-                    'last_active'         => now(),
+                    'phone'                => $phone,
+                    'username'             => 'user_' . $phone,
+                    'registered_from'      => 'app',
+                    'is_profile_complete'  => false,
+                    'city'                 => $reqCity,
+                    'area'                 => $reqArea,
+                    'latitude'             => is_numeric($lat) ? $lat : null,
+                    'longitude'            => is_numeric($lng) ? $lng : null,
+                    'app_latitude'         => is_numeric($lat) ? $lat : null,
+                    'app_longitude'        => is_numeric($lng) ? $lng : null,
+                    'app_is_online'        => true,
+                    'app_last_active'      => now(),
+                    'is_online'            => true,
+                    'last_active'          => now(),
+                    'created_by'           => $referredAdmin?->id,
+                    'referral_code_used'   => $referredAdmin?->referral_code,
+                    'referred_by_admin_id' => $referredAdmin?->id,
+                    'referred_at'          => $referredAdmin ? now() : null,
                 ]);
                 $isNewUser = true;
             } else {
-                $user->update([
+                $updateFields = [
                     'app_is_online'   => true,
                     'app_last_active' => now(),
                     'is_online'       => true,
                     'last_active'     => now(),
-                ]);
+                    'city'            => $user->city ?: $reqCity,
+                    'area'            => $user->area ?: $reqArea,
+                    'latitude'        => is_numeric($lat) ? $lat : $user->latitude,
+                    'longitude'       => is_numeric($lng) ? $lng : $user->longitude,
+                    'app_latitude'    => is_numeric($lat) ? $lat : $user->app_latitude,
+                    'app_longitude'   => is_numeric($lng) ? $lng : $user->app_longitude,
+                ];
+                if ($referredAdmin && empty($user->referred_by_admin_id)) {
+                    $updateFields['referral_code_used']   = $referredAdmin->referral_code;
+                    $updateFields['referred_by_admin_id'] = $referredAdmin->id;
+                    $updateFields['referred_at']          = now();
+                    if (empty($user->created_by)) {
+                        $updateFields['created_by'] = $referredAdmin->id;
+                    }
+                }
+                $user->update($updateFields);
             }
 
             // Register or Update FCM Token if provided by mobile app
@@ -330,7 +302,7 @@ class AuthController extends Controller
             $token = $user->createToken('auth_token')->plainTextToken;
 
             // Load candidate relations
-            $user->load(['educations', 'experiences', 'resumes', 'certificates']);
+            $user->load(['educations', 'experiences', 'resumes', 'certificates', 'referredByAdmin:id,uuid,name,role,referral_code']);
 
             // Audit Trail Log for Mobile App Login / Registration
             AuditLogService::log(
@@ -340,7 +312,14 @@ class AuthController extends Controller
                     : "Candidate {$user->full_name} ({$user->phone}) logged in via Mobile App.",
                 details: [
                     'phone'               => $user->phone,
+                    'city'                => $user->city,
+                    'area'                => $user->area,
+                    'latitude'            => $user->app_latitude ?? $user->latitude,
+                    'longitude'           => $user->app_longitude ?? $user->longitude,
+                    'location'            => collect([$user->area, $user->city])->filter()->implode(', ') ?: null,
                     'device_id'           => $deviceId,
+                    'referral_code_used'  => $user->referral_code_used,
+                    'referred_by'         => $referredAdmin?->name,
                     'is_profile_complete' => (bool) $user->isProfileComplete(),
                     'platform'            => 'app',
                 ],
@@ -443,6 +422,38 @@ class AuthController extends Controller
                 'message' => 'Failed to update FCM token: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Validate optional Admin / Team Member referral code before/during App registration.
+     */
+    public function checkReferralCode(Request $request)
+    {
+        $rawCode = trim((string) ($request->input('referral_code') ?? $request->input('referralCode') ?? ''));
+        if ($rawCode === '') {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Referral code is required to verify.',
+            ], 422);
+        }
+
+        $admin = \App\Models\Admin::findByReferralCode($rawCode);
+        if (!$admin) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Invalid referral code.',
+            ], 404);
+        }
+
+        return response()->json([
+            'status'  => true,
+            'message' => 'Referral code verified.',
+            'data'    => [
+                'referral_code' => $admin->referral_code,
+                'name'          => $admin->name,
+                'role'          => $admin->role,
+            ],
+        ], 200);
     }
 
     /**

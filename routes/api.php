@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 
 use App\Http\Controllers\Admin\AdminNotificationController;
+use App\Http\Controllers\Api\ActivityTrackingController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\UserProfileController;
 use App\Http\Controllers\Api\ResumeController;
@@ -34,7 +35,11 @@ Route::post('/profile/city-areas', [CityController::class, 'getCityAreas']);
 Route::controller(AuthController::class)->middleware('throttle:10,1')->group(function () {
     Route::post('/send-otp', 'sendOtp');
     Route::post('/verify-otp', 'verifyOtp');
+    Route::post('/check-referral-code', 'checkReferralCode');
 });
+
+// Mobile & App Activity / Page-View / Abandoned-Apply Tracking (supports guest + Sanctum Bearer)
+Route::post('/activity/track', [ActivityTrackingController::class, 'track'])->middleware('throttle:120,1');
 
 // ==========================================
 // Protected Endpoints (Requires valid Bearer Token)

@@ -110,7 +110,11 @@ class CertificateController extends Controller
 
         $certificate = $user->certificates()
             ->where(function ($query) use ($id) {
-                $query->where('id', $id)->orWhere('uuid', $id);
+                if (ctype_digit((string) $id)) {
+                    $query->where('uuid', $id)->orWhere('id', (int) $id);
+                } else {
+                    $query->where('uuid', $id);
+                }
             })
             ->where('is_delete', 0)
             ->first();
@@ -155,7 +159,11 @@ class CertificateController extends Controller
 
         $certificate = $user->certificates()
             ->where(function ($query) use ($id) {
-                $query->where('id', $id)->orWhere('uuid', $id);
+                if (ctype_digit((string) $id)) {
+                    $query->where('uuid', $id)->orWhere('id', (int) $id);
+                } else {
+                    $query->where('uuid', $id);
+                }
             })
             ->where('is_delete', 0)
             ->first();

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Traits\ResolvesUuidOrIdRouteBinding;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
@@ -9,7 +10,7 @@ use App\Models\Admin;
 
 class JobPost extends Model
 {
-    use HasFactory;
+    use HasFactory, ResolvesUuidOrIdRouteBinding;
 
     protected $table = 'job_posts';
 
@@ -44,6 +45,8 @@ class JobPost extends Model
         'skills',
         'languages',
         'perks',
+        'required_documents',
+        'offer_letter_terms',
         'key_responsibilities',
         'qualifications',
         'assets',
@@ -84,6 +87,7 @@ class JobPost extends Model
         'skills'                => 'array',
         'languages'             => 'array',
         'perks'                 => 'array',
+        'required_documents'    => 'array',
         'key_responsibilities'  => 'array',
         'qualifications'        => 'array',
         'assets'                => 'array',

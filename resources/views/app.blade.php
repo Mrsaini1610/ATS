@@ -12,74 +12,74 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
 
 @php
-    $appName = config('app.name', 'ATS');
+    $appName = config('app.name', 'ATS TECHNOLOGY PVT LTD');
     $pageTitle = $appName . ' - Direct Hiring & Verified Jobs in India';
-    $pageDescription = 'Search & apply directly to 10,000+ verified job vacancies in India on ATS. 100% free for job seekers, transparent salaries, verified companies, zero consultancy fees.';
+    $pageDescription = 'Search & apply directly to 10,000+ verified job vacancies in India on ' . $appName . '. 100% free for job seekers, transparent salaries, verified companies, zero consultancy fees.';
 
     if (request()->is('admin/login*')) {
-        $pageTitle = 'Sign In - ATS Admin';
-        $pageDescription = 'Sign in to ATS Admin Recruitment & Staffing Management Portal.';
+        $pageTitle = 'Sign In - ' . $appName . ' Admin';
+        $pageDescription = 'Sign in to ' . $appName . ' Admin Recruitment & Staffing Management Portal.';
     } elseif (request()->is('admin/dashboard*')) {
-        $pageTitle = 'Dashboard - ATS Admin';
+        $pageTitle = 'Dashboard - ' . $appName . ' Admin';
     } elseif (request()->is('admin/jobs/create*')) {
-        $pageTitle = 'Post a New Job - ATS Admin';
+        $pageTitle = 'Post a New Job - ' . $appName . ' Admin';
     } elseif (request()->is('admin/jobs*')) {
-        $pageTitle = 'Job Posts & Moderation - ATS Admin';
+        $pageTitle = 'Job Posts & Moderation - ' . $appName . ' Admin';
     } elseif (request()->is('admin/applications*')) {
-        $pageTitle = 'Candidate Applications - ATS Admin';
+        $pageTitle = 'Candidate Applications - ' . $appName . ' Admin';
     } elseif (request()->is('admin/users*')) {
-        $pageTitle = 'Registered Candidates - ATS Admin';
+        $pageTitle = 'Registered Candidates - ' . $appName . ' Admin';
     } elseif (request()->is('admin/team*') || request()->is('admin/super/staff*')) {
-        $pageTitle = 'Team & Staff Management - ATS Admin';
+        $pageTitle = 'Team & Staff Management - ' . $appName . ' Admin';
     } elseif (request()->is('admin/tasks*')) {
-        $pageTitle = 'Task Management - ATS Admin';
+        $pageTitle = 'Task Management - ' . $appName . ' Admin';
     } elseif (request()->is('admin/interviews*')) {
-        $pageTitle = 'Interview Scheduling - ATS Admin';
+        $pageTitle = 'Interview Scheduling - ' . $appName . ' Admin';
     } elseif (request()->is('admin/bulk*')) {
-        $pageTitle = 'Bulk Notifications - ATS Admin';
+        $pageTitle = 'Bulk Notifications - ' . $appName . ' Admin';
     } elseif (request()->is('admin/companies*')) {
-        $pageTitle = 'Registered Companies - ATS Admin';
+        $pageTitle = 'Registered Companies - ' . $appName . ' Admin';
     } elseif (request()->is('admin/categories*')) {
-        $pageTitle = 'Job Categories - ATS Admin';
+        $pageTitle = 'Job Categories - ' . $appName . ' Admin';
     } elseif (request()->is('admin/skills*')) {
-        $pageTitle = 'Skill Management - ATS Admin';
+        $pageTitle = 'Skill Management - ' . $appName . ' Admin';
     } elseif (request()->is('admin/permissions*')) {
-        $pageTitle = 'Permission Management - ATS Admin';
+        $pageTitle = 'Permission Management - ' . $appName . ' Admin';
     } elseif (request()->is('admin/profile*')) {
-        $pageTitle = 'My Profile - ATS Admin';
+        $pageTitle = 'My Profile - ' . $appName . ' Admin';
     } elseif (request()->is('admin/notifications*')) {
-        $pageTitle = 'Notifications - ATS Admin';
+        $pageTitle = 'Notifications - ' . $appName . ' Admin';
     } elseif (request()->is('admin*')) {
-        $pageTitle = 'Dashboard - ATS Admin';
+        $pageTitle = 'Dashboard - ' . $appName . ' Admin';
     } elseif (request()->is('jobs*') || request()->is('job-search*')) {
-        $pageTitle = 'Search & Apply to Verified Jobs in India - ATS';
+        $pageTitle = 'Search & Apply to Verified Jobs in India - ' . $appName;
     } elseif (request()->is('companies*')) {
-        $pageTitle = 'Top Verified Hiring Companies in India - ATS';
+        $pageTitle = 'Top Verified Hiring Companies in India - ' . $appName;
     } elseif (request()->is('categories*')) {
-        $pageTitle = 'Browse Job Categories & Roles - ATS';
+        $pageTitle = 'Browse Job Categories & Roles - ' . $appName;
     } elseif (request()->is('services*')) {
-        $pageTitle = 'Our Recruitment Services - ATS';
+        $pageTitle = 'Our Recruitment Services - ' . $appName;
     } elseif (request()->is('about*')) {
-        $pageTitle = 'About Us - ATS Direct Hiring';
+        $pageTitle = 'About Us - ' . $appName;
     } elseif (request()->is('contact*')) {
-        $pageTitle = 'Contact Us - ATS Job Portal';
+        $pageTitle = 'Contact Us - ' . $appName;
     } elseif (request()->is('privacy*')) {
-        $pageTitle = 'Privacy Policy - ATS';
+        $pageTitle = 'Privacy Policy - ' . $appName;
     } elseif (request()->is('terms*')) {
-        $pageTitle = 'Terms & Conditions - ATS';
+        $pageTitle = 'Terms & Conditions - ' . $appName;
     } elseif (request()->is('faq*')) {
-        $pageTitle = 'Frequently Asked Questions - ATS';
+        $pageTitle = 'Frequently Asked Questions - ' . $appName;
     } elseif (request()->is('cookies*')) {
-        $pageTitle = 'Cookie Policy - ATS';
+        $pageTitle = 'Cookie Policy - ' . $appName;
     } elseif (request()->is('mobile-app*')) {
-        $pageTitle = 'Download ATS Mobile App - Direct Jobs';
+        $pageTitle = 'Download ' . $appName . ' Mobile App - Direct Jobs';
     }
 @endphp
     <title inertia>{{ $pageTitle }}</title>
 
     <meta name="description" content="{{ $pageDescription }}">
-    <meta name="keywords" content="ATS, ATS Job Portal, ATS Technology Hiring, Jobs in India, Direct Hiring, Verified Jobs, Jobs in Jaipur, Jobs in Delhi NCR, Jobs in Mumbai, Jobs in Bengaluru, Jobs in Pune, Freshers Jobs, Telecaller Jobs, Sales Jobs, IT Jobs, Work From Home Jobs, 100% Free Job Search">
-    <meta name="author" content="ATS">
+    <meta name="keywords" content="ATS TECHNOLOGY PVT LTD, ATS Job Portal, Jobs in India, Direct Hiring, Verified Jobs, Jobs in Jaipur, Jobs in Delhi NCR, Jobs in Mumbai, Jobs in Bengaluru, Jobs in Pune, Freshers Jobs, Telecaller Jobs, Sales Jobs, IT Jobs, Work From Home Jobs, 100% Free Job Search">
+    <meta name="author" content="ATS TECHNOLOGY PVT LTD">
 
     <!-- Search Engine Indexing & Crawling -->
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
@@ -92,7 +92,7 @@
 
     <!-- Open Graph / WhatsApp / Facebook -->
     <meta property="og:type" content="website">
-    <meta property="og:site_name" content="{{ config('app.name', 'ATS') }}">
+    <meta property="og:site_name" content="{{ config('app.name', 'ATS TECHNOLOGY PVT LTD') }}">
     <meta property="og:url" content="{{ url()->current() }}">
     <meta property="og:title" content="{{ $pageTitle }}">
     <meta property="og:description" content="{{ $pageDescription }}">
@@ -101,14 +101,14 @@
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="ATS Job Portal">
+    <meta property="og:image:alt" content="ATS TECHNOLOGY PVT LTD">
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{{ $pageTitle }}">
     <meta name="twitter:description" content="{{ $pageDescription }}">
     <meta name="twitter:image" content="{{ asset('images/og-banner.png') }}">
-    <meta name="twitter:image:alt" content="ATS Job Portal">
+    <meta name="twitter:image:alt" content="ATS TECHNOLOGY PVT LTD">
 
     <!-- Google Structured Data (JSON-LD) -->
     <!-- Google Structured Data (JSON-LD) -->
@@ -116,8 +116,8 @@
     {!! json_encode([
         chr(64) . 'context' => 'https://schema.org',
         chr(64) . 'type' => 'WebSite',
-        'name' => 'ATS - Direct Hiring Job Portal',
-        'alternateName' => ['ATS', 'ATS Technology Hiring', 'ATS Jobs'],
+        'name' => 'ATS TECHNOLOGY PVT LTD - Direct Hiring Job Portal',
+        'alternateName' => ['ATS TECHNOLOGY PVT LTD', 'ATS Technology Hiring'],
         'url' => url('/'),
         'potentialAction' => [
             chr(64) . 'type' => 'SearchAction',
@@ -133,8 +133,8 @@
     {!! json_encode([
         chr(64) . 'context' => 'https://schema.org',
         chr(64) . 'type' => 'Organization',
-        'name' => 'ATS',
-        'legalName' => 'ATS Technology Hiring',
+        'name' => 'ATS TECHNOLOGY PVT LTD',
+        'legalName' => 'ATS TECHNOLOGY PVT LTD',
         'url' => url('/'),
         'logo' => asset('images/logo.png'),
         'description' => "India's premier direct hiring platform connecting verified candidates directly with top employers with zero consultancy charges.",
@@ -161,7 +161,7 @@
     <noscript>
         <link rel="stylesheet" href="https://fonts.bunny.net/css?family=figtree:400,500,600&display=swap">
     </noscript>
-    <link rel="icon" href="/images/fav_icon.png" type="image/png">
+    <link rel="icon" href="/images/fav_icon.png?v=6" type="image/png">
     <!-- Scripts -->
     @routes
     @viteReactRefresh

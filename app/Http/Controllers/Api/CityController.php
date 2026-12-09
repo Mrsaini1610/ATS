@@ -494,6 +494,9 @@ public function updateLocation(Request $request, GeocodingService $geocodingServ
     $user->forceFill([
         'latitude'        => $locationDetails['latitude'],
         'longitude'       => $locationDetails['longitude'],
+        'app_latitude'    => $locationDetails['latitude'],
+        'app_longitude'   => $locationDetails['longitude'],
+        'app_last_active' => now(),
         // 'current_address' => $locationDetails['formatted_address'],
     ])->save();
 
