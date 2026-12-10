@@ -61,17 +61,16 @@ class OtpService
             $response = $this->msg91Client()->post("{$this->msg91BaseUrl}/sendOtp", $payload);
             $data = $response->json();
 
-            Log::info('OtpService: MSG91 sendOtp dispatch', [
-                'phone'    => $cleanPhone,
-                'status'   => $response->status(),
-                'response' => $data,
-            ]);
-
             $isSuccess = $response->successful()
                 && isset($data['type'])
                 && strtolower((string) $data['type']) === 'success';
 
             if ($isSuccess) {
+                Log::info('OtpService: MSG91 sendOtp dispatch', [
+                    'phone'    => $cleanPhone,
+                    'status'   => $response->status(),
+                    'response' => $data,
+                ]);
                 $reqId = trim((string) ($data['reqId'] ?? $data['data']['reqId'] ?? $data['message'] ?? ''));
                 if ($reqId === '') {
                     return [
@@ -91,9 +90,16 @@ class OtpService
                 ];
             }
 
+            Log::error('OtpService: MSG91 sendOtp failed', [
+                'phone'     => $cleanPhone,
+                'widget_id' => $this->msg91WidgetId,
+                'status'    => $response->status(),
+                'body'      => $response->body(),
+            ]);
+
             return [
                 'status'  => false,
-                'message' => $this->friendlyMsg91Error($data['message'] ?? null, 'Unable to send SMS OTP. Please try again.'),
+                'message' => $this->friendlyMsg91Error($data['message'] ?? $data['error'] ?? null, 'Unable to send SMS OTP. Please try again.'),
             ];
         } catch (Throwable $e) {
             Log::error('OtpService: MSG91 sendOtp exception: ' . $e->getMessage(), [
@@ -151,17 +157,16 @@ class OtpService
             $response = $this->msg91Client()->post("{$this->msg91BaseUrl}/verifyOtp", $payload);
             $data = $response->json();
 
-            Log::info('OtpService: MSG91 verifyOtp dispatch', [
-                'reqId'    => $reqId,
-                'status'   => $response->status(),
-                'response' => $data,
-            ]);
-
             $isSuccess = $response->successful()
                 && isset($data['type'])
                 && strtolower((string) $data['type']) === 'success';
 
             if ($isSuccess) {
+                Log::info('OtpService: MSG91 verifyOtp dispatch', [
+                    'reqId'    => $reqId,
+                    'status'   => $response->status(),
+                    'response' => $data,
+                ]);
                 Cache::forget($cacheKey);
                 return [
                     'status'  => true,
@@ -169,9 +174,16 @@ class OtpService
                 ];
             }
 
+            Log::error('OtpService: MSG91 verifyOtp failed', [
+                'reqId'     => $reqId,
+                'widget_id' => $this->msg91WidgetId,
+                'status'    => $response->status(),
+                'body'      => $response->body(),
+            ]);
+
             return [
                 'status'  => false,
-                'message' => $this->friendlyMsg91Error($data['message'] ?? null, 'Invalid or expired verification code. Please check and try again.'),
+                'message' => $this->friendlyMsg91Error($data['message'] ?? $data['error'] ?? null, 'Invalid or expired verification code. Please check and try again.'),
             ];
         } catch (Throwable $e) {
             Log::error('OtpService: MSG91 verifyOtp exception: ' . $e->getMessage(), [
@@ -187,7 +199,10 @@ class OtpService
 
     protected function msg91Client()
     {
-        $headers = ['Accept' => 'application/json'];
+        $headers = [
+            'Accept'       => 'application/json',
+            'Content-Type' => 'application/json',
+        ];
         if ($this->msg91AuthKey !== '') {
             $headers['authkey'] = $this->msg91AuthKey;
         }
