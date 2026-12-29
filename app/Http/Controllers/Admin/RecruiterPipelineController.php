@@ -11,6 +11,7 @@ use App\Models\JobApplication;
 use App\Models\JobPost;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\CandidateDuplicateService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -27,32 +28,28 @@ use Illuminate\Support\Str;
 class RecruiterPipelineController extends Controller
 {
     /**
-     * Check whether a Joining Form / Joining Letter can be created (ONLY when Interview is Passed).
+     * Resolve related interview/application context for Joining Form (open directly without Interview Passed lock).
      */
     protected function resolveJoiningEligibility(?Interview $interview, ?JobApplication $application = null, ?string $phone = null, ?string $email = null): array
     {
         if ($interview) {
-            if ($interview->result !== 'passed') {
-                return [false, $interview, $interview->application ?: $application];
-            }
             return [true, $interview, $interview->application ?: $application];
         }
 
-        if ($application && $application->hasPassedInterview()) {
-            $passedIv = Interview::where(function ($q) use ($application) {
+        if ($application) {
+            $iv = Interview::where(function ($q) use ($application) {
                 $q->where('application_id', $application->id)
                   ->orWhere('application_uuid', $application->uuid);
-            })->where('result', 'passed')->latest('id')->first();
-            return [true, $passedIv, $application];
+            })->latest('id')->first();
+            return [true, $iv, $application];
         }
 
         $cleanPhone = trim((string) $phone);
         $cleanEmail = trim((string) $email);
-        $phoneDigits = $cleanPhone ? substr(preg_replace('/\D/', '', $cleanPhone), -10) : '';
+        $phoneDigits = CandidateDuplicateService::normalizePhone($cleanPhone);
 
         if ($phoneDigits !== '' || $cleanEmail !== '') {
-            $passedIv = Interview::query()
-                ->where('result', 'passed')
+            $iv = Interview::query()
                 ->where(function ($q) use ($cleanPhone, $phoneDigits, $cleanEmail) {
                     if ($phoneDigits !== '') {
                         $q->where('candidate_phone', $cleanPhone)
@@ -66,12 +63,12 @@ class RecruiterPipelineController extends Controller
                 ->latest('id')
                 ->first();
 
-            if ($passedIv) {
-                return [true, $passedIv, $passedIv->application];
+            if ($iv) {
+                return [true, $iv, $iv->application];
             }
         }
 
-        return [false, null, null];
+        return [true, null, null];
     }
     protected function resolveDateWindow(Request $request): array
     {
@@ -110,7 +107,7 @@ class RecruiterPipelineController extends Controller
         ];
     }
 
-    protected function buildPipelineDataset(Request $request): array
+    public function buildPipelineDataset(Request $request): array
     {
         $admin = auth('admin')->user();
         $perms = $admin ? $admin->permissionList() : [];
@@ -309,8 +306,6 @@ class RecruiterPipelineController extends Controller
         }
 
         $joinings = $joiningsQuery->with(['interview', 'application'])->get()->map(function ($j) {
-            $eligible = ($j->interview && $j->interview->result === 'passed')
-                || ($j->application && $j->application->hasPassedInterview());
             $scheduledBy = $j->interview?->scheduled_by ?: ($j->recruiter_name ?: 'Admin');
             return [
                 'uuid'               => $j->uuid,
@@ -332,12 +327,12 @@ class RecruiterPipelineController extends Controller
                 'work_location'      => $j->work_location,
                 'joining_status'     => $j->joining_status,
                 'remarks'            => $j->remarks,
-                'can_generate_letter' => $eligible,
-                'joining_letter_url' => $eligible ? route('admin.recruiter-pipeline.joinings.letter', $j->uuid) : null,
+                'can_generate_letter' => true,
+                'joining_letter_url' => route('admin.recruiter-pipeline.joinings.letter', $j->uuid),
             ];
         });
 
-        $passedInterviews = Interview::where('result', 'passed')
+        $passedInterviews = Interview::query()
             ->with(['candidate', 'application', 'jobPost'])
             ->latest('id')
             ->take(100)
@@ -397,11 +392,9 @@ class RecruiterPipelineController extends Controller
         ];
     }
 
-    public function index(Request $request): Response
+    public function index(Request $request)
     {
-        $data = $this->buildPipelineDataset($request);
-
-        return Inertia::render('Admin/RecruiterPipeline', $data);
+        return redirect()->route('admin.lineups.index', array_merge(['tab' => 'interview_flow'], $request->query()));
     }
 
     public function storeJoining(Request $request)
@@ -434,50 +427,61 @@ class RecruiterPipelineController extends Controller
             ? Interview::where('uuid', $validated['interview_uuid'])->first()
             : null;
 
-        [$eligible, $passedInterview, $resolvedApplication] = $this->resolveJoiningEligibility(
+        [$eligible, $resolvedInterview, $resolvedApplication] = $this->resolveJoiningEligibility(
             $interview,
             $interview?->application,
             $validated['candidate_phone'] ?? null,
             $validated['candidate_email'] ?? null
         );
 
-        if (!$eligible || !$passedInterview) {
-            return redirect()->back()
-                ->withErrors(['interview_uuid' => 'Joining Letter / Joining Form tabhi banega jab candidate Interview me PASS ho!'])
-                ->with('error', 'Joining blocked: Candidate must pass the interview first before filling Joining Form or generating Joining Letter.');
+        $interview = $resolvedInterview;
+        $application = $resolvedApplication ?: $interview?->application;
+        $candidate = $interview?->candidate;
+        $normPhone = CandidateDuplicateService::normalizePhone($validated['candidate_phone'] ?? $interview?->candidate_phone);
+        $normEmail = CandidateDuplicateService::normalizeEmail($validated['candidate_email'] ?? $candidate?->email);
+
+        if (!$candidate && $normPhone !== '') {
+            $candidate = User::where('phone', $normPhone)->first();
         }
 
-        $interview = $passedInterview;
-        $application = $resolvedApplication ?: $interview->application;
-        $candidate = $interview->candidate;
-        if (!$candidate && !empty($validated['candidate_phone'])) {
-            $candidate = User::where('phone', $validated['candidate_phone'])->first();
+        $existingJoining = $interview ? CandidateJoining::where('interview_uuid', $interview->uuid)->first() : null;
+        $joiningDup = CandidateDuplicateService::checkJoiningDuplicates($normPhone, $normEmail, $existingJoining?->id);
+        $dupErrors = [];
+        if ($normPhone !== '' && $joiningDup['phone']) {
+            $dupErrors['candidate_phone'] = "Mobile number {$normPhone} already has a Joining Form entry.";
         }
+        if ($normEmail !== '' && $joiningDup['email']) {
+            $dupErrors['candidate_email'] = "Email address {$normEmail} already has a Joining Form entry.";
+        }
+        if (!empty($dupErrors)) {
+            return redirect()->back()->withInput()->withErrors($dupErrors)->with('error', collect($dupErrors)->first());
+        }
+
         $recruiter = !empty($validated['recruiter_uuid'])
             ? Admin::where('uuid', $validated['recruiter_uuid'])->first()
-            : ($interview->recruiter_id ? Admin::find($interview->recruiter_id) : $admin);
+            : ($interview?->recruiter_id ? Admin::find($interview->recruiter_id) : $admin);
         $company = !empty($validated['company_uuid'])
             ? Company::where('uuid', $validated['company_uuid'])->first()
             : Company::where('name', $validated['company_name'])->first();
 
         $payload = [
-            'interview_id'     => $interview->id,
-            'interview_uuid'   => $interview->uuid,
+            'interview_id'     => $interview?->id,
+            'interview_uuid'   => $interview?->uuid,
             'application_id'   => $application?->id,
             'application_uuid' => $application?->uuid,
             'candidate_id'     => $candidate?->id,
             'candidate_uuid'   => $candidate?->uuid,
             'candidate_name'   => $validated['candidate_name'],
-            'candidate_phone'  => $validated['candidate_phone'] ?? $interview->candidate_phone,
-            'candidate_email'  => $validated['candidate_email'] ?? $candidate?->email,
+            'candidate_phone'  => $normPhone !== '' ? $normPhone : ($validated['candidate_phone'] ?? $interview?->candidate_phone),
+            'candidate_email'  => $normEmail !== '' ? $normEmail : ($validated['candidate_email'] ?? $candidate?->email),
             'recruiter_id'     => $recruiter?->id ?? $admin->id,
-            'recruiter_name'   => $validated['recruiter_name'] ?: ($recruiter?->name ?: ($interview->recruiter_name ?: $admin->name)),
+            'recruiter_name'   => $validated['recruiter_name'] ?: ($recruiter?->name ?: ($interview?->recruiter_name ?: $admin->name)),
             'company_id'       => $company?->id,
-            'company_uuid'     => $company?->uuid ?? $interview->company_uuid,
+            'company_uuid'     => $company?->uuid ?? $interview?->company_uuid,
             'company_name'     => $validated['company_name'],
             'job_id'           => $application?->job_id,
-            'job_uuid'         => $interview->job_uuid ?? $application?->job_uuid,
-            'job_title'        => $validated['job_title'] ?? $interview->job_title,
+            'job_uuid'         => $interview?->job_uuid ?? $application?->job_uuid,
+            'job_title'        => $validated['job_title'] ?? $interview?->job_title,
             'designation'      => $validated['designation'],
             'employee_code'    => $validated['employee_code'] ?? null,
             'salary_package'   => $validated['salary_package'] ?? null,
@@ -488,7 +492,9 @@ class RecruiterPipelineController extends Controller
             'recorded_by'      => $admin->id,
         ];
 
-        $joining = CandidateJoining::updateOrCreate(['interview_uuid' => $interview->uuid], $payload);
+        $joining = $interview
+            ? CandidateJoining::updateOrCreate(['interview_uuid' => $interview->uuid], $payload)
+            : CandidateJoining::create($payload);
 
         if ($application && $validated['joining_status'] === 'joined') {
             $application->status = 'hired';
@@ -515,16 +521,6 @@ class RecruiterPipelineController extends Controller
 
     public function updateJoining(Request $request, CandidateJoining $joining)
     {
-        [$eligible] = $this->resolveJoiningEligibility(
-            $joining->interview,
-            $joining->application,
-            $joining->candidate_phone,
-            $joining->candidate_email
-        );
-        if (!$eligible) {
-            return redirect()->back()->with('error', 'Joining blocked: Candidate interview is not marked Passed.');
-        }
-
         $validated = $request->validate([
             'joining_status' => 'required|in:pending_joining,offer_accepted,joined,backed_out',
             'joining_date'   => 'nullable|date',
@@ -544,21 +540,10 @@ class RecruiterPipelineController extends Controller
     }
 
     /**
-     * Download Official Joining Letter PDF (ONLY if Interview is Passed).
+     * Download Official Joining Letter PDF.
      */
     public function downloadJoiningLetter(CandidateJoining $joining)
     {
-        [$eligible] = $this->resolveJoiningEligibility(
-            $joining->interview,
-            $joining->application,
-            $joining->candidate_phone,
-            $joining->candidate_email
-        );
-
-        if (!$eligible) {
-            return redirect()->back()->with('error', 'Joining Letter blocked: Candidate must pass the interview first.');
-        }
-
         $logoPath = HrDocumentService::resolveCompanyLogoPath($joining->companyRelation?->logo);
         $refNumber = 'JL-' . str_pad((string) $joining->id, 5, '0', STR_PAD_LEFT);
 

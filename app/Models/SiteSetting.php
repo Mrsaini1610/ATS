@@ -138,6 +138,8 @@ protected function faviconUrl(): Attribute
         return [
             'whatsapp_channel_url'    => $rows['whatsapp_channel_url'] ?? 'https://whatsapp.com/channel/',
             'enable_whatsapp_channel' => ($rows['enable_whatsapp_channel'] ?? '1') === '1',
+            'play_store_app_url'      => $rows['play_store_app_url'] ?? 'https://play.google.com/store/apps/details?id=com.ats.service.ats',
+            'app_store_url'           => $rows['app_store_url'] ?? '',
             'facebook_url'            => $rows['facebook_url'] ?? '#',
             'instagram_url'           => $rows['instagram_url'] ?? '#',
             'twitter_url'             => $rows['twitter_url'] ?? '#',

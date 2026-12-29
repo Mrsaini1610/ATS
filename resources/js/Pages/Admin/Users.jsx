@@ -339,7 +339,8 @@ export default function Users({ users = [], categories = [], referralAdmins = []
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [platformFilter, setPlatformFilter] = useState("all"); // 'all' | 'web' | 'app' | 'both'
+  const initialPlatform = typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("platform") || "all") : "all";
+  const [platformFilter, setPlatformFilter] = useState(["all", "web", "app", "both"].includes(initialPlatform) ? initialPlatform : "all"); // 'all' | 'web' | 'app' | 'both'
   const [selectedUser, setSelectedUser] = useState(null);
   const userDetailContentRef = useRef(null);
 
@@ -960,7 +961,8 @@ export default function Users({ users = [], categories = [], referralAdmins = []
   const bulkInvalidRows = useMemo(() => bulkRows.filter((r) => !r._valid), [bulkRows]);
 
   const handleBulkUploadSubmit = () => {
-    const rowsToSend = (skipInvalidRows ? bulkValidRows : bulkRows).slice(0, 1000);
+    // Send all parsed rows so server skips invalid/duplicate rows during processing and reports ALL row errors back after completion
+    const rowsToSend = (skipInvalidRows ? bulkRows : bulkValidRows).slice(0, 1000);
     if (rowsToSend.length === 0 || bulkUploading) return;
 
     setBulkUploading(true);
@@ -1140,13 +1142,10 @@ export default function Users({ users = [], categories = [], referralAdmins = []
                     )}
                   </div>
                   {bulkServerResult.errors?.length > 0 && (
-                    <div className="mt-2 max-h-28 overflow-y-auto text-[11px] text-gray-700 space-y-1 border-t border-gray-200/70 pt-2">
-                      {bulkServerResult.errors.slice(0, 10).map((err, i) => (
+                    <div className="mt-2 max-h-48 overflow-y-auto text-[11px] text-gray-700 space-y-1 border-t border-gray-200/70 pt-2">
+                      {bulkServerResult.errors.map((err, i) => (
                         <p key={i}>Row {err.row} ({err.name} / {err.phone}): <span className="text-red-600 font-medium">{err.reason}</span></p>
                       ))}
-                      {bulkServerResult.errors.length > 10 && (
-                        <p className="text-gray-500 italic">+{bulkServerResult.errors.length - 10} more — download report for full list.</p>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1367,6 +1366,17 @@ export default function Users({ users = [], categories = [], referralAdmins = []
               </div>
 
               <form onSubmit={handleCreateUser} className="space-y-4">
+                {Object.keys(errors).length > 0 && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs space-y-1">
+                    <div className="font-bold flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Please fix these errors:</span>
+                    </div>
+                    {Object.entries(errors).map(([k, v]) => (
+                      <p key={k} className="pl-5">• {Array.isArray(v) ? v[0] : v}</p>
+                    ))}
+                  </div>
+                )}
                 {/* 1. Mandatory Identity & Contact */}
                 <div className="space-y-3">
                   <div>

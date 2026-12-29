@@ -96,8 +96,8 @@
     <meta property="og:url" content="{{ url()->current() }}">
     <meta property="og:title" content="{{ $pageTitle }}">
     <meta property="og:description" content="{{ $pageDescription }}">
-    <meta property="og:image" content="{{ asset('images/og-banner.png') }}">
-    <meta property="og:image:secure_url" content="{{ asset('images/og-banner.png') }}">
+    <meta property="og:image" content="{{ asset('images/og-banner.png?v=7') }}">
+    <meta property="og:image:secure_url" content="{{ asset('images/og-banner.png?v=7') }}">
     <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -107,7 +107,7 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{{ $pageTitle }}">
     <meta name="twitter:description" content="{{ $pageDescription }}">
-    <meta name="twitter:image" content="{{ asset('images/og-banner.png') }}">
+    <meta name="twitter:image" content="{{ asset('images/og-banner.png?v=7') }}">
     <meta name="twitter:image:alt" content="ATS TECHNOLOGY PVT LTD">
 
     <!-- Google Structured Data (JSON-LD) -->
@@ -136,7 +136,7 @@
         'name' => 'ATS TECHNOLOGY PVT LTD',
         'legalName' => 'ATS TECHNOLOGY PVT LTD',
         'url' => url('/'),
-        'logo' => asset('images/logo.png'),
+        'logo' => asset('images/logo.png?v=7'),
         'description' => "India's premier direct hiring platform connecting verified candidates directly with top employers with zero consultancy charges.",
         'address' => [
             chr(64) . 'type' => 'PostalAddress',
@@ -161,7 +161,7 @@
     <noscript>
         <link rel="stylesheet" href="https://fonts.bunny.net/css?family=figtree:400,500,600&display=swap">
     </noscript>
-    <link rel="icon" href="/images/fav_icon.png?v=6" type="image/png">
+    <link rel="icon" href="/images/fav_icon.png?v=7" type="image/png">
     <!-- Scripts -->
     @routes
     @viteReactRefresh

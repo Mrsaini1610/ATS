@@ -217,6 +217,7 @@ private function parseAddressComponents(array $geoResult): array
             'pincode'                => 'sometimes|nullable|string|max:20',
             'latitude'               => 'sometimes|nullable|numeric|between:-90,90',
             'longitude'              => 'sometimes|nullable|numeric|between:-180,180',
+            'referral_code'          => 'sometimes|nullable|string|max:32',
             'profile_picture'        => 'sometimes|image|mimes:jpeg,png,jpg,webp|max:2048',
         ]);
 
@@ -235,6 +236,26 @@ private function parseAddressComponents(array $geoResult): array
                 'notice_period_days', 'bio', 'address', 'city',
                 'state', 'pincode', 'latitude', 'longitude'
             ]);
+
+            $rawReferralCode = strtoupper(trim((string) ($request->input('referral_code') ?? $request->input('referralCode') ?? '')));
+            if ($rawReferralCode !== '' && empty($user->referred_by_admin_id)) {
+                $referredAdmin = \App\Models\Admin::where('status', 1)
+                    ->whereRaw('UPPER(referral_code) = ?', [$rawReferralCode])
+                    ->first();
+                if (!$referredAdmin) {
+                    return response()->json([
+                        'status'  => false,
+                        'message' => 'Invalid referral code. Please enter a valid Admin/Team referral code or leave it blank.',
+                        'errors'  => ['referral_code' => ['Invalid referral code.']],
+                    ], 422);
+                }
+                $data['referral_code_used']   = $referredAdmin->referral_code;
+                $data['referred_by_admin_id'] = $referredAdmin->id;
+                $data['referred_at']          = now();
+                if (empty($user->created_by)) {
+                    $data['created_by'] = $referredAdmin->id;
+                }
+            }
 
             if ($request->hasFile('profile_picture')) {
                 // 1. Purani file delete karne ke liye 'storage/' hata kar check karein

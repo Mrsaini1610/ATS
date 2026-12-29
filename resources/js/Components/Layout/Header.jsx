@@ -673,7 +673,7 @@ export default function Header() {
         {/* Left: Brand Logo */}
         <Link href="/" aria-label="ATS TECHNOLOGY PVT LTD Home" className="flex items-center gap-2.5 shrink-0 group">
           <img
-            src="/images/logo.png?v=6"
+            src="/images/logo.png?v=7"
             alt=""
             aria-hidden="true"
             width={40}

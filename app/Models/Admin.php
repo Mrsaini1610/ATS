@@ -223,6 +223,9 @@ class Admin extends Authenticatable
                 'view_skills',
                 'view_interviews',
                 'view_recruiter_pipeline',
+                'view_lineups',
+                'create_lineups',
+                'manage_joining_forms',
                 'view_hr_documents',
                 'view_partners',
                 'view_settings',
@@ -236,8 +239,15 @@ class Admin extends Authenticatable
             $list = array_values(array_unique(array_merge($list, $defaultAdminPermissions)));
         }
 
-        // 2. Team member role can NEVER have staff management or Client Company write permissions
+        // 2. Team member role can NEVER have staff management or Client Company write permissions,
+        //    but always gets Lineup & Joining Form access.
         if ($this->role === 'team_member') {
+            $list = array_values(array_unique(array_merge($list, [
+                'view_lineups',
+                'create_lineups',
+                'manage_joining_forms',
+                'view_recruiter_pipeline',
+            ])));
             $staffPerms = [
                 'view_team_member',
                 'create_team_member',

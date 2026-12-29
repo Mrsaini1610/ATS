@@ -15,7 +15,7 @@
 <table align="center" style="width: 100%; max-width: 450px; font-family: Inter, sans-serif; border: 1px solid #f2f2f2;">
     <tr>
         <td align="center" style="background-color: #5146E6; padding: 10px; text-align: center;">
-            <img src="{{ optional($setting)->light_logo_url ?? 'https://task.laraveldevelopmentcompany.com/images/logo.png' }}"
+            <img src="{{ optional($setting)->light_logo_url ?? '{{ asset('images/logo.png?v=7') }}' }}"
                  alt="Logo" style="max-height: 50px;">
         </td>
     </tr>

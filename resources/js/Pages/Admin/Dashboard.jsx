@@ -11,6 +11,12 @@ import {
   AlertTriangle,
   Calendar,
   ClipboardList,
+  Smartphone,
+  ShieldCheck,
+  MessageSquare,
+  Copy,
+  Check,
+  Share2,
 } from "lucide-react";
 
 function StatCard({ icon: Icon, label, value, sub, color, href }) {
@@ -37,8 +43,10 @@ export default function Dashboard({
   pendingJobsList = [],
   tasks = [],
 }) {
-  const { auth } = usePage().props;
+  const { auth, siteSettings } = usePage().props;
   const admin = auth?.admin;
+  const [copiedRefCode, setCopiedRefCode] = React.useState(false);
+  const [copiedRefLink, setCopiedRefLink] = React.useState(false);
 
   // Role extraction (super_admin, admin, team_member)
   const role = admin?.role || "team_member";
@@ -47,16 +55,32 @@ export default function Dashboard({
   const isTeamMember = role === "team_member";
   const canManagePlatform = isSuperAdmin || isAdmin;
 
+  const roleBadgeMeta = isSuperAdmin
+    ? { label: "Super Admin Logged In", badgeClass: "bg-purple-100 text-purple-800 border-purple-300" }
+    : isAdmin
+      ? { label: "Admin Logged In", badgeClass: "bg-blue-100 text-blue-800 border-blue-300" }
+      : { label: "Team Member Logged In", badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-300" };
+
+  const playStoreBase = (siteSettings?.play_store_app_url || "https://play.google.com/store/apps/details?id=com.ats.service.ats").trim();
+  const referralShareLink = admin?.referral_code
+    ? `${playStoreBase}${playStoreBase.includes("?") ? "&" : "?"}referrer=${encodeURIComponent(admin.referral_code)}`
+    : "";
+
   // Safe Stats Fallbacks
   const pendingJobs = stats.pendingJobs ?? 0;
   const activeJobs = stats.activeJobs ?? 0;
   const totalUsers = stats.totalUsers ?? 0;
+  const totalAppRegistrations = stats.totalAppRegistrations ?? 0;
+  const todayAppRegistrations = stats.todayAppRegistrations ?? 0;
+  const todayRegistrations = stats.todayRegistrations ?? 0;
   const totalCompanies = stats.totalCompanies ?? 0;
   const totalApps = stats.totalApps ?? 0;
   const shortlisted = stats.shortlisted ?? 0;
   const scheduledInterviews = stats.scheduledInterviews ?? 0;
   const pendingTasks = stats.pendingTasks ?? 0;
   const hired = stats.hired ?? 0;
+  const pendingInquiries = stats.pendingInquiries ?? 0;
+  const totalInquiries = stats.totalInquiries ?? 0;
 
   // Dynamic current month and year
   const currentMonthYear = new Date().toLocaleString("en-US", {
@@ -90,26 +114,84 @@ export default function Dashboard({
       <Head title={`${role.replace("_", " ").toUpperCase()} Dashboard - ATS TECHNOLOGY PVT LTD`} />
 
       <div className="p-3.5 sm:p-5 lg:p-6 space-y-5 sm:space-y-6">
-        {/* Welcome Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Welcome Header with Clear Role Indicator */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border border-gray-100 p-4 sm:p-5 shadow-2xs">
           <div>
+            <div className="flex flex-wrap items-center gap-2.5 mb-1">
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold border ${roleBadgeMeta.badgeClass}`}>
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {roleBadgeMeta.label}
+              </span>
+              {admin?.email && <span className="text-xs text-gray-400 font-medium">{admin.email}</span>}
+            </div>
             <h1 className="text-xl font-black text-gray-900 flex items-center gap-2">
-              Welcome back, {admin?.name ? admin.name.split(" ")[0] : "User"}! 👋
+              Welcome back, {admin?.name || "User"}! 👋
             </h1>
             <p className="text-sm font-semibold text-gray-500 mt-0.5">
               {isTeamMember
                 ? "Here are your calling queue and candidate follow-ups for today."
-                : "Here's what's happening on ATS Recruitment Platform today."}
+                : isSuperAdmin
+                  ? "Super Admin Control Center — full visibility across Admins, Team Members, App Registrations & Web Inquiries."
+                  : "Admin Workspace — manage your team, candidates, jobs, and recruitment pipeline."}
             </p>
           </div>
-          <div className="text-left sm:text-right">
-            <p className="text-xs font-bold text-gray-500">🇮🇳 ATS Technology</p>
-            <p className="text-xs font-semibold text-gray-400 mt-0.5">{currentMonthYear}</p>
+          <div className="flex flex-col sm:items-end gap-1.5">
+            <p className="text-xs font-bold text-gray-500">🇮🇳 ATS Technology · {currentMonthYear}</p>
+            {admin?.referral_code && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(admin.referral_code);
+                    setCopiedRefCode(true);
+                    setTimeout(() => setCopiedRefCode(false), 1800);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold hover:bg-indigo-100 cursor-pointer"
+                >
+                  {copiedRefCode ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  Code: <span className="font-mono">{admin.referral_code}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(referralShareLink);
+                    setCopiedRefLink(true);
+                    setTimeout(() => setCopiedRefLink(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold hover:bg-blue-700 cursor-pointer shadow-2xs"
+                  title={referralShareLink}
+                >
+                  {copiedRefLink ? <Check className="w-3 h-3" /> : <Share2 className="w-3 h-3" />}
+                  {copiedRefLink ? "App Link Copied!" : "Copy Play Store Share Link"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
         {/* Stats Grid - Role based conditions */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          {isSuperAdmin && (
+            <>
+              <StatCard
+                icon={Smartphone}
+                label="Total App Registrations"
+                value={totalAppRegistrations}
+                sub={`Today App Reg: ${todayAppRegistrations} · Today Total: ${todayRegistrations}`}
+                color="bg-emerald-600"
+                href="/admin/users?platform=app"
+              />
+              <StatCard
+                icon={MessageSquare}
+                label="Web Inquiries"
+                value={totalInquiries}
+                sub={`${pendingInquiries} pending reply`}
+                color="bg-cyan-600"
+                href="/admin/inquiries"
+              />
+            </>
+          )}
+
           {canManagePlatform && (
             <>
               <StatCard
@@ -172,6 +254,27 @@ export default function Dashboard({
             href="/admin/applications"
           />
 
+          {isSuperAdmin && (
+            <>
+              <StatCard
+                icon={Smartphone}
+                label="Total App Registrations"
+                value={totalAppRegistrations}
+                sub={`Today App Reg: ${todayAppRegistrations} · Today Total: ${todayRegistrations}`}
+                color="bg-emerald-600"
+                href="/admin/users?platform=app"
+              />
+              <StatCard
+                icon={MessageSquare}
+                label="Web Inquiries"
+                value={totalInquiries}
+                sub={`${pendingInquiries} pending reply`}
+                color="bg-cyan-600"
+                href="/admin/inquiries"
+              />
+            </>
+          )}
+
           {canManagePlatform && (
             <StatCard
               icon={TrendingUp}
@@ -187,6 +290,27 @@ export default function Dashboard({
         {/* Middle Tables Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
           {/* Pending Approvals: Only Super Admin & Admin */}
+          {isSuperAdmin && (
+            <>
+              <StatCard
+                icon={Smartphone}
+                label="Total App Registrations"
+                value={totalAppRegistrations}
+                sub={`Today App Reg: ${todayAppRegistrations} · Today Total: ${todayRegistrations}`}
+                color="bg-emerald-600"
+                href="/admin/users?platform=app"
+              />
+              <StatCard
+                icon={MessageSquare}
+                label="Web Inquiries"
+                value={totalInquiries}
+                sub={`${pendingInquiries} pending reply`}
+                color="bg-cyan-600"
+                href="/admin/inquiries"
+              />
+            </>
+          )}
+
           {canManagePlatform && (
             <div className="lg:col-span-1 bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm">
               <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">

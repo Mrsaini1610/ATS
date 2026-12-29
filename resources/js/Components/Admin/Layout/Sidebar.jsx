@@ -30,6 +30,7 @@ import {
   Handshake,
   Settings,
   Lock,
+  MessageSquare,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -37,14 +38,13 @@ const NAV_ITEMS = [
   { href: "/admin/jobs", label: "Job Posts", icon: Briefcase, permissions: ["view_jobs", "view_all_jobs", "create_jobs", "approve_jobs", "reject_jobs", "hold_jobs", "deactivate_jobs"] },
   { href: "/admin/applications", label: "Applications", icon: ClipboardList, permissions: ["view_applications", "view_all_applications", "update_application_status"] },
   { href: "/admin/users", label: "Users", icon: Users, permissions: ["view_users", "view_all_users", "add_users", "status_users"] },
+  { href: "/admin/lineups", label: "Lineup & Joining", icon: TrendingUp, permissions: ["view_lineups", "view_all_lineups", "create_lineups", "view_recruiter_pipeline", "view_all_recruiter_pipeline", "manage_joining_forms", "export_recruiter_pipeline", "view_interviews", "view_all_interviews", "schedule_interviews", "status_interviews"] },
   { href: "/admin/interviews", label: "Interviews", icon: Calendar, permissions: ["view_interviews", "view_all_interviews", "schedule_interviews", "status_interviews"] },
-  { href: "/admin/recruiter-pipeline", label: "Recruiter Pipeline", icon: TrendingUp, permissions: ["view_recruiter_pipeline", "view_all_recruiter_pipeline", "manage_joining_forms", "export_recruiter_pipeline", "view_interviews", "view_all_interviews", "schedule_interviews", "status_interviews"] },
-  // { href: "/admin/recruiter-pipeline", label: "Recruiter Pipeline", icon: TrendingUp, permissions: ["view_recruiter_pipeline", "view_all_recruiter_pipeline", "manage_joining_forms", "export_recruiter_pipeline", "view_interviews", "view_all_interviews", "schedule_interviews", "status_interviews"] },
   { href: "/admin/offer-letters", label: "Offer Letters", icon: FileCheck2, permissions: ["view_applications", "view_all_applications", "update_application_status", "view_interviews", "status_interviews"] },
   { href: "/admin/hr-documents", label: "Salary & Exp. Letters", icon: FileText, permissions: ["view_hr_documents", "create_hr_documents", "email_hr_documents", "delete_hr_documents", "manage_hr_documents"] },
-  // { href: "/admin/hr-documents", label: "Salary & Exp. Letters", icon: FileText, permissions: ["view_hr_documents", "create_hr_documents", "email_hr_documents", "delete_hr_documents", "manage_hr_documents"] },
   { href: "/admin/tasks", label: "Tasks", icon: ClipboardList, permissions: ["view_tasks", "view_all_tasks", "assign_tasks", "status_tasks"] },
   { href: "/admin/team", label: "Staff & Team", icon: UserCog, permissions: ["view_team_member", "create_team_member", "edit_team_member", "status_team_member", "delete_team_member"], roles: ["super_admin", "admin"] },
+  { href: "/admin/inquiries", label: "Web Inquiries", icon: MessageSquare, roles: ["super_admin"] },
   { href: "/admin/bulk", label: "Bulk Messages", icon: Megaphone, permissions: ["send_bulk_messages"] },
   { href: "/admin/companies", label: "Companies", icon: Building2, permissions: ["view_companies", "create_companies", "edit_companies", "status_companies", "delete_companies"] },
   { href: "/admin/client-companies", label: "Client Companies", icon: Building2, permissions: ["view_client_companies", "create_client_companies", "edit_client_companies", "status_client_companies", "delete_client_companies"] },
@@ -236,9 +236,11 @@ export default function SidebarLayout({ children }) {
         {/* Brand Header */}
         <div className="p-4 border-b border-slate-800/80 flex items-center justify-between gap-3 overflow-hidden">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 bg-blue-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-blue-600/30 shrink-0">
-              <Building2 className="w-5 h-5" />
-            </div>
+            <img
+              src="/images/logo.png?v=7"
+              alt="ATS Logo"
+              className="w-10 h-10 rounded-2xl object-contain shadow-lg shrink-0"
+            />
             {(!isCollapsed || mobileOpen) && (
               <div className="min-w-0">
                 <h2 className="font-black text-white text-base leading-none tracking-tight">
@@ -383,12 +385,19 @@ export default function SidebarLayout({ children }) {
                   if (currentPath.startsWith("/admin/jobs")) return "Job Posts";
                   if (currentPath.startsWith("/admin/applications")) return "Applications";
                   if (currentPath.startsWith("/admin/users")) return "Users";
+                  if (currentPath.startsWith("/admin/lineups")) return "Lineup & Joining";
+                  if (currentPath.startsWith("/admin/recruiter-pipeline")) return "Recruiter Pipeline";
                   if (currentPath.startsWith("/admin/interviews")) return "Interviews";
                   if (currentPath.startsWith("/admin/offer-letters")) return "Offer Letters";
+                  if (currentPath.startsWith("/admin/hr-documents")) return "Salary & Exp. Letters";
                   if (currentPath.startsWith("/admin/tasks")) return "Tasks";
                   if (currentPath.startsWith("/admin/team") || currentPath.startsWith("/admin/super/staff")) return "Staff & Team";
+                  if (currentPath.startsWith("/admin/inquiries")) return "Web Inquiries";
                   if (currentPath.startsWith("/admin/bulk")) return "Bulk Messages";
                   if (currentPath.startsWith("/admin/companies")) return "Companies";
+                  if (currentPath.startsWith("/admin/client-companies")) return "Client Companies";
+                  if (currentPath.startsWith("/admin/partners")) return "ATS Partners";
+                  if (currentPath.startsWith("/admin/settings")) return "Website & Social Settings";
                   if (currentPath.startsWith("/admin/categories")) return "Categories";
                   if (currentPath.startsWith("/admin/skills")) return "Skills";
                   if (currentPath.startsWith("/admin/logs")) return "Logs & Audit Trail";
@@ -399,7 +408,9 @@ export default function SidebarLayout({ children }) {
                   return "Admin Portal";
                 })()}
               </h1>
-              <p className="text-[11px] text-gray-400 font-semibold truncate hidden sm:block">ATS TECHNOLOGY PVT LTD · Admin · IN</p>
+              <p className="text-[11px] text-gray-400 font-semibold truncate hidden sm:block">
+                ATS TECHNOLOGY PVT LTD · {role === "super_admin" ? "Super Admin" : role === "admin" ? "Admin" : "Team Member"} · IN
+              </p>
             </div>
           </div>
 

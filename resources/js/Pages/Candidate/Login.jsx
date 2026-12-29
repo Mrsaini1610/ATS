@@ -629,106 +629,52 @@ export default function Login({ initialStep = "phone", candidate = null }) {
       <HomepageLayout hideFooter>
         <div className="min-h-[calc(100vh-64px)] bg-slate-50/60 flex">
           <div className="flex flex-1 w-full">
-            {/* LEFT — Illustrated Info Panel */}
-            <div className="hidden lg:flex lg:w-[46%] xl:w-[50%] relative overflow-hidden flex-col justify-between p-10 xl:p-14 bg-gradient-to-br from-blue-700 via-indigo-700 to-purple-800 text-white">
-              {/* Subtle background SVG grid */}
-              <div className="absolute inset-0 opacity-10 pointer-events-none">
-                <svg width="100%" height="100%">
-                  <defs>
-                    <pattern id="loginGrid" width="40" height="40" patternUnits="userSpaceOnUse">
-                      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="white" strokeWidth="0.8" />
-                    </pattern>
-                  </defs>
-                  <rect width="100%" height="100%" fill="url(#loginGrid)" />
-                </svg>
-              </div>
-
-              {/* Top Branding */}
+            {/* LEFT — Simple, Clean ATS Brand Panel */}
+            <div className="hidden lg:flex lg:w-[46%] xl:w-[50%] relative overflow-hidden flex-col justify-between p-10 xl:p-14 bg-gradient-to-br from-[#0033a8] via-[#093bb8] to-[#082572] text-white">
+              {/* Top Brand */}
               <div className="relative z-10">
-                <Link href="/" className="inline-flex items-center gap-3 mb-8 group">
+                <Link href="/" className="inline-flex items-center gap-3 group">
                   <img
-                    src="/images/logo.png?v=6"
+                    src="/images/logo.png?v=7"
                     alt="ATS TECHNOLOGY PVT LTD"
-                    className="w-11 h-11 rounded-2xl shadow-lg group-hover:scale-105 transition-transform object-contain"
+                    className="w-11 h-11 object-contain drop-shadow-md group-hover:scale-105 transition-transform"
                   />
                   <div className="flex flex-col leading-none">
-                    <div className="text-white font-black text-xl leading-none tracking-tight">
-                      ATS
-                    </div>
-                    <div className="text-blue-200 text-[9.5px] font-extrabold tracking-[0.14em] uppercase mt-1 whitespace-nowrap">
+                    <span className="text-white font-black text-xl leading-none tracking-tight">ATS</span>
+                    <span className="text-blue-200 text-[9.5px] font-extrabold tracking-[0.14em] uppercase mt-1 whitespace-nowrap">
                       TECHNOLOGY PVT LTD
-                    </div>
+                    </span>
                   </div>
                 </Link>
+              </div>
 
-                <h2 className="text-white text-3xl xl:text-4xl font-extrabold leading-tight mb-3 tracking-tight">
-                  Your Next Career Move <br />
-                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-200 via-white to-purple-200">
-                    Starts Right Here
-                  </span>
+              {/* Center Hero Copy */}
+              <div className="relative z-10 max-w-md my-auto py-8">
+                <h2 className="text-white text-3xl xl:text-4xl font-extrabold leading-snug tracking-tight mb-4">
+                  Direct Hiring.<br />
+                  Verified Jobs.<br />
+                  <span className="text-blue-200">Real Opportunities.</span>
                 </h2>
-                <p className="text-blue-100 text-sm leading-relaxed max-w-md">
-                  Connect directly with verified corporate employers and high-growth startups across India with transparent salaries and zero consultant fees.
+                <p className="text-blue-100/85 text-sm leading-relaxed">
+                  Verified companies ke saath seedha connect karein — bina kisi consultancy charge ke.
                 </p>
               </div>
 
-              {/* Floating Job Opportunities */}
-              <div className="relative z-10 space-y-3 my-6">
-                {FLOATING_JOBS.map((job, i) => (
-                  <div
-                    key={job.title}
-                    className="flex items-center gap-3.5 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl px-4 py-3 shadow-xs"
-                    style={{
-                      transform: `translateX(${i % 2 === 0 ? "0" : "18px"})`,
-                    }}
-                  >
-                    <div className={`w-10 h-10 ${job.color} rounded-xl flex items-center justify-center shrink-0 shadow-xs`}>
-                      <Briefcase className="w-4 h-4 text-white" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-white text-xs sm:text-sm font-bold truncate">
-                        {job.title}
-                      </p>
-                      <p className="text-blue-200 text-xs mt-0.5">
-                        {job.company} • {job.loc}
-                      </p>
-                    </div>
-                    <span className="text-emerald-300 text-xs font-bold shrink-0">
-                      {job.salary}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Bottom Metrics & Assurances */}
-              <div className="relative z-10">
-                <div className="grid grid-cols-4 gap-2.5 mb-6">
-                  {STATS.map((s) => (
-                    <div key={s.label} className="text-center bg-white/10 backdrop-blur-md border border-white/15 rounded-xl py-3 px-1">
-                      <div className="text-white font-extrabold text-base xl:text-lg">
-                        {s.value}
-                      </div>
-                      <div className="text-blue-200 text-[11px] mt-0.5 font-medium truncate">
-                        {s.label}
-                      </div>
-                    </div>
-                  ))}
+              {/* Bottom Simple Stats */}
+              <div className="relative z-10 grid grid-cols-3 gap-3">
+                <div className="bg-white/10 border border-white/15 rounded-xl py-3 px-3 text-center">
+                  <div className="text-white font-extrabold text-lg">35K+</div>
+                  <div className="text-blue-200 text-[11px] font-medium mt-0.5">Live Jobs</div>
                 </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs text-blue-100">
-                  {FEATURES.map((f) => (
-                    <div key={f.text} className="flex items-center gap-2">
-                      <div className="w-5 h-5 bg-white/15 rounded-md flex items-center justify-center shrink-0">
-                        <f.icon className="w-3 h-3 text-blue-200" />
-                      </div>
-                      <span className="truncate">{f.text}</span>
-                    </div>
-                  ))}
+                <div className="bg-white/10 border border-white/15 rounded-xl py-3 px-3 text-center">
+                  <div className="text-white font-extrabold text-lg">15K+</div>
+                  <div className="text-blue-200 text-[11px] font-medium mt-0.5">Employers</div>
+                </div>
+                <div className="bg-white/10 border border-white/15 rounded-xl py-3 px-3 text-center">
+                  <div className="text-white font-extrabold text-lg">100%</div>
+                  <div className="text-blue-200 text-[11px] font-medium mt-0.5">Direct Hiring</div>
                 </div>
               </div>
-
-              {/* Decorative Glow */}
-              <div className="absolute -bottom-16 -right-16 w-60 h-60 bg-blue-500/20 rounded-full blur-3xl pointer-events-none" />
             </div>
 
             {/* RIGHT — Dynamic Auth & Candidate Onboarding Form */}

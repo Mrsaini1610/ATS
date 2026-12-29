@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import SidebarLayout from "@/Components/Admin/Layout/Sidebar";
 import { Head, usePage, useForm, router } from "@inertiajs/react";
 import {
@@ -18,6 +18,7 @@ import {
   Tag,
   KeyRound,
   Lock,
+  Share2,
 } from "lucide-react";
 
 const PERMISSION_GROUPS = [
@@ -213,14 +214,30 @@ const ACTIONS_BY_VIEW_PERMISSION = Object.entries(VIEW_PERMISSION_BY_ACTION).red
 );
 
 function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, onResetPassword, canEdit, isSuperAdmin }) {
+  const { siteSettings } = usePage().props;
   const [showPerms, setShowPerms] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [copiedAppLink, setCopiedAppLink] = useState(false);
+
+  const playStoreBase = (siteSettings?.play_store_app_url || "https://play.google.com/store/apps/details?id=com.ats.service.ats").trim();
+  const buildReferralAppUrl = (code) => {
+    if (!code) return "";
+    const sep = playStoreBase.includes("?") ? "&" : "?";
+    return `${playStoreBase}${sep}referrer=${encodeURIComponent(code)}`;
+  };
 
   const handleCopyCode = () => {
     if (!member.referralCode || typeof navigator === "undefined") return;
     navigator.clipboard?.writeText(member.referralCode);
     setCopiedRef(true);
     setTimeout(() => setCopiedRef(false), 1800);
+  };
+
+  const handleCopyAppLink = () => {
+    if (!member.referralCode || typeof navigator === "undefined") return;
+    navigator.clipboard?.writeText(buildReferralAppUrl(member.referralCode));
+    setCopiedAppLink(true);
+    setTimeout(() => setCopiedAppLink(false), 2000);
   };
   const ROLE_COLOR = {
     super_admin: "bg-purple-100 text-purple-700",
@@ -307,24 +324,34 @@ function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, onReset
       </div>
 
       {member.referralCode && (
-        <div className="mb-3 px-2.5 py-1.5 bg-indigo-50/70 border border-indigo-100 rounded-xl flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            <span className="font-mono font-extrabold text-indigo-900 tracking-wider truncate">
-              {member.referralCode}
+        <div className="mb-3 px-2.5 py-2 bg-indigo-50/70 border border-indigo-100 rounded-xl space-y-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span className="font-mono font-extrabold text-indigo-900 tracking-wider truncate">
+                {member.referralCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                className="p-1 rounded-md hover:bg-indigo-100 text-indigo-600 cursor-pointer transition shrink-0"
+                title="Copy referral code"
+              >
+                {copiedRef ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+              </button>
+            </div>
+            <span className="text-[11px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-lg border border-indigo-100 shrink-0">
+              {member.referredCount ?? 0} referred
             </span>
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className="p-1 rounded-md hover:bg-indigo-100 text-indigo-600 cursor-pointer transition shrink-0"
-              title="Copy referral code"
-            >
-              {copiedRef ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-            </button>
           </div>
-          <span className="text-[11px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-lg border border-indigo-100 shrink-0">
-            {member.referredCount ?? 0} referred
-          </span>
+          <button
+            type="button"
+            onClick={handleCopyAppLink}
+            className="w-full flex items-center justify-center gap-1.5 py-1 px-2 rounded-lg bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold cursor-pointer transition"
+            title={buildReferralAppUrl(member.referralCode)}
+          >
+            {copiedAppLink ? <><Check className="w-3 h-3 text-emerald-600" /> Play Store Referral Link Copied!</> : <><Share2 className="w-3 h-3" /> Copy Play Store App Link</>}
+          </button>
         </div>
       )}
 
@@ -419,7 +446,7 @@ function MemberCard({ member, onEdit, onToggle, onDelete, onAssignAdmin, onReset
 }
 
 export default function Team({ members = [], admins: availableAdmins = [] }) {
-  const { auth } = usePage().props;
+  const { auth, errors: pageErrors = {}, flash } = usePage().props;
   const currentUser = auth?.admin;
   const isSuperAdmin = currentUser?.role === "super_admin";
 
@@ -440,6 +467,14 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
     permissions: [],
     force_action: "", // Restore conflict handle ke liye
   });
+
+  useEffect(() => {
+    if (modal && pageErrors && Object.keys(pageErrors).length > 0) {
+      Object.entries(pageErrors).forEach(([field, msg]) => {
+        if (msg) setError(field, Array.isArray(msg) ? msg[0] : msg);
+      });
+    }
+  }, [pageErrors, modal]);
 
   const validateEmail = (emailStr) => {
     const val = (emailStr || "").trim();
@@ -652,6 +687,11 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
     if (modal.mode === "add") {
       router.post(route("admin.team.store"), submissionData, {
         preserveScroll: true,
+        onError: (serverErrors) => {
+          Object.entries(serverErrors || {}).forEach(([field, msg]) => {
+            setError(field, Array.isArray(msg) ? msg[0] : msg);
+          });
+        },
         onSuccess: (page) => {
           // Check agar backend se duplicate soft-deleted confirmation maangi gayi hai
           if (page.props.flash?.trashed_conflict) {
@@ -673,6 +713,11 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
     } else {
       put(route("admin.team.update", modal.data.uuid), {
         preserveScroll: true,
+        onError: (serverErrors) => {
+          Object.entries(serverErrors || {}).forEach(([field, msg]) => {
+            setError(field, Array.isArray(msg) ? msg[0] : msg);
+          });
+        },
         onSuccess: () => closeModal(),
       });
     }
@@ -802,6 +847,18 @@ export default function Team({ members = [], admins: availableAdmins = [] }) {
               </div>
 
               <form onSubmit={(e) => handleSubmit(e)} className="space-y-4" autoComplete="off">
+                {(Object.keys(errors).length > 0 || flash?.error) && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs space-y-1">
+                    <div className="font-bold flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Please fix the following errors:</span>
+                    </div>
+                    {flash?.error && <p className="pl-5">{flash.error}</p>}
+                    {Object.entries(errors).map(([k, v]) => (
+                      <p key={k} className="pl-5">• {Array.isArray(v) ? v[0] : v}</p>
+                    ))}
+                  </div>
+                )}
                 {/* Hidden dummy inputs to prevent aggressive browser autofill of admin credentials */}
                 <input
                   type="text"

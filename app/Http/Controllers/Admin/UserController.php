@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\CandidateLineup;
 use App\Models\User;
 use App\Services\AuditLogService;
+use App\Services\CandidateDuplicateService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -145,22 +147,29 @@ class UserController extends Controller
      */
     public function store(Request $request)
     {
+        $normPhone = CandidateDuplicateService::normalizePhone($request->input('phone'));
+        $normEmail = CandidateDuplicateService::normalizeEmail($request->input('email'));
+        $request->merge([
+            'phone' => $normPhone,
+            'email' => $normEmail !== '' ? $normEmail : null,
+        ]);
+
         $validated = $request->validate([
             'name'          => 'required|string|max:255',
-            'phone'         => 'required|string|max:20|unique:users,phone',
+            'phone'         => 'required|digits:10',
             'dob'           => 'required|date|before:today',
             'qualification' => 'required|string|max:255',
             'state'         => 'required|string|max:255',
             'city'          => 'required|string|max:255',
             'area'          => 'required|string|max:255',
-            'email'         => 'nullable|email|max:255|unique:users,email',
+            'email'         => 'nullable|email|max:255',
             'jobTitle'             => 'nullable|string|max:255',
             'experience'           => 'nullable|string|max:50',
             'category'             => 'nullable|string|max:255',
         ], [
             'name.required'          => 'Candidate full name is required.',
             'phone.required'         => 'Phone number is required.',
-            'phone.unique'           => 'This phone number is already registered with another candidate.',
+            'phone.digits'           => 'Phone number must be a valid 10-digit mobile number.',
             'dob.required'           => 'Date of birth is required.',
             'dob.before'             => 'Date of birth must be a past date.',
             'qualification.required' => 'Qualification is required.',
@@ -168,8 +177,20 @@ class UserController extends Controller
             'city.required'          => 'City is required.',
             'area.required'          => 'Area is required.',
             'email.email'            => 'Please enter a valid email address.',
-            'email.unique'           => 'This email address is already registered.',
         ]);
+
+        $userDup = CandidateDuplicateService::checkUserDuplicates($normPhone, $normEmail);
+        $lineupDup = CandidateDuplicateService::checkLineupDuplicates($normPhone, $normEmail);
+        $dupErrors = [];
+        if ($userDup['phone'] || $lineupDup['phone']) {
+            $dupErrors['phone'] = "Mobile number {$normPhone} is already registered. Duplicate phone upload is not allowed.";
+        }
+        if ($normEmail !== '' && ($userDup['email'] || $lineupDup['email'])) {
+            $dupErrors['email'] = "Email address {$normEmail} is already registered. Duplicate email upload is not allowed.";
+        }
+        if (!empty($dupErrors)) {
+            return redirect()->back()->withInput()->withErrors($dupErrors)->with('error', collect($dupErrors)->first());
+        }
 
         $baseSlug = Str::slug($validated['name']) ?: 'candidate';
         $username = $baseSlug . '-' . rand(1000, 9999);
@@ -189,25 +210,39 @@ class UserController extends Controller
 
         $actor = auth('admin')->user();
 
+        $referredAdmin = null;
+        if ($request->filled('referred_by_admin_id')) {
+            $referredAdmin = \App\Models\Admin::findByUuidOrId($request->input('referred_by_admin_id'));
+        } elseif ($request->filled('referral_code')) {
+            $code = strtoupper(trim((string) $request->input('referral_code')));
+            if ($code !== '') {
+                $referredAdmin = \App\Models\Admin::where('status', 1)->whereRaw('UPPER(referral_code) = ?', [$code])->first();
+            }
+        }
+
         $user = User::create([
-            'uuid'                   => (string) Str::uuid(),
-            'full_name'              => $validated['name'],
-            'username'               => $username,
-            'phone'                  => $validated['phone'],
-            'email'                  => $validated['email'] ?? null,
-            'dob'                    => $validated['dob'],
-            'education'              => $validated['qualification'],
-            'state'                  => $validated['state'],
-            'city'                   => $validated['city'],
-            'area'                   => $validated['area'],
-            'job_title'              => $validated['jobTitle'] ?? null,
-            'bio'                    => $validated['jobTitle'] ?? null,
-            'skills'                 => !empty($categoryModel?->name) ? [$categoryModel->name] : (!empty($validated['category']) ? [$validated['category']] : null),
-            'total_experience_years' => preg_replace('/[^0-9]/', '', $validated['experience'] ?? '0') ?: null,
-            'registered_from'        => 'web',
-            'is_online'              => true,
-            'created_by'             => $actor?->id,
-            'password'               => Hash::make('Password@123'),
+            'uuid'                        => (string) Str::uuid(),
+            'full_name'                   => $validated['name'],
+            'username'                    => $username,
+            'phone'                       => $validated['phone'],
+            'email'                       => $validated['email'] ?? null,
+            'dob'                         => $validated['dob'],
+            'education'                   => $validated['qualification'],
+            'state'                       => $validated['state'],
+            'city'                        => $validated['city'],
+            'area'                        => $validated['area'],
+            'job_title'                   => $validated['jobTitle'] ?? null,
+            'bio'                         => $validated['jobTitle'] ?? null,
+            'skills'                      => !empty($categoryModel?->name) ? [$categoryModel->name] : (!empty($validated['category']) ? [$validated['category']] : null),
+            'total_experience_years'      => preg_replace('/[^0-9]/', '', $validated['experience'] ?? '0') ?: null,
+            'registered_from'             => 'web',
+            'is_online'                   => true,
+            'created_by'                  => $actor?->id,
+            'referral_code_used'          => $referredAdmin?->referral_code,
+            'referred_by_admin_id'        => $referredAdmin?->id,
+            'referral_filled_by_admin_id' => $referredAdmin ? $actor?->id : null,
+            'referred_at'                 => $referredAdmin ? now() : null,
+            'password'                    => Hash::make('Password@123'),
         ]);
 
         if (!empty($user->email)) {
@@ -485,12 +520,25 @@ class UserController extends Controller
             if ($em !== '') $candidateEmails[] = $em;
         }
 
-        $existingPhones = !empty($candidatePhones)
-            ? array_flip(User::whereIn('phone', array_values(array_unique($candidatePhones)))->pluck('phone')->toArray())
-            : [];
-        $existingEmails = !empty($candidateEmails)
-            ? array_flip(array_map('strtolower', User::whereIn('email', array_values(array_unique($candidateEmails)))->whereNotNull('email')->pluck('email')->toArray()))
-            : [];
+        $existingPhones = [];
+        foreach (User::whereNotNull('phone')->pluck('phone') as $p) {
+            $np = CandidateDuplicateService::normalizePhone($p);
+            if ($np !== '') $existingPhones[$np] = true;
+        }
+        foreach (CandidateLineup::whereNotNull('phone')->pluck('phone') as $p) {
+            $np = CandidateDuplicateService::normalizePhone($p);
+            if ($np !== '') $existingPhones[$np] = true;
+        }
+
+        $existingEmails = [];
+        foreach (User::whereNotNull('email')->pluck('email') as $em) {
+            $ne = CandidateDuplicateService::normalizeEmail($em);
+            if ($ne !== '') $existingEmails[$ne] = true;
+        }
+        foreach (CandidateLineup::whereNotNull('email')->pluck('email') as $em) {
+            $ne = CandidateDuplicateService::normalizeEmail($em);
+            if ($ne !== '') $existingEmails[$ne] = true;
+        }
 
         $seenPhones = [];
         $seenEmails = [];
@@ -651,7 +699,7 @@ class UserController extends Controller
             'imported' => $importedCount,
             'skipped'  => $skippedCount,
             'total'    => $totalCount,
-            'errors'   => array_slice($rowErrors, 0, 100),
+            'errors'   => $rowErrors,
         ];
 
         $message = $importedCount > 0

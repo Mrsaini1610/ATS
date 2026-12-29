@@ -112,7 +112,7 @@ export default function DocumentUpload({
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <a href="/" className="flex items-center gap-2.5">
             <img
-              src="/images/logo.png?v=6"
+              src="/images/logo.png?v=7"
               alt="ATS TECHNOLOGY PVT LTD"
               className="w-9 h-9 rounded-xl object-contain"
             />

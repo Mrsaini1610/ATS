@@ -93,7 +93,7 @@
                 @if(isset($setting) && $setting->dark_logo_url)
                     <img src="{{ $setting->dark_logo_url }}" alt="Logo" style="max-height: 50px;">
                 @else
-                    <img src="https://task.laraveldevelopmentcompany.com/images/logo.png" alt="Logo" style="max-height: 50px;">
+                    <img src="{{ asset('images/logo.png?v=7') }}" alt="Logo" style="max-height: 50px;">
                 @endif
             </td>
         </tr>

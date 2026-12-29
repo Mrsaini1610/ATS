@@ -1,7 +1,7 @@
 import React from "react";
 import SidebarLayout from "@/Components/Admin/Layout/Sidebar";
 import { Head, useForm, usePage } from "@inertiajs/react";
-import { Settings as SettingsIcon, MessageCircle, Globe, Save, Mail, Phone, MapPin } from "lucide-react";
+import { Settings as SettingsIcon, MessageCircle, Globe, Save, Mail, Phone, MapPin, Smartphone } from "lucide-react";
 
 export default function Settings({ settings = {} }) {
   const { auth } = usePage().props;
@@ -11,6 +11,8 @@ export default function Settings({ settings = {} }) {
   const { data, setData, put, processing, errors } = useForm({
     whatsapp_channel_url: settings.whatsapp_channel_url || "https://whatsapp.com/channel/",
     enable_whatsapp_channel: settings.enable_whatsapp_channel ?? true,
+    play_store_app_url: settings.play_store_app_url || "https://play.google.com/store/apps/details?id=com.ats.service.ats",
+    app_store_url: settings.app_store_url || "",
     facebook_url: settings.facebook_url || "#",
     instagram_url: settings.instagram_url || "#",
     twitter_url: settings.twitter_url || "#",
@@ -70,6 +72,43 @@ export default function Settings({ settings = {} }) {
                 className="w-full px-3.5 py-2.5 border border-emerald-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500 outline-none"
               />
               {errors.whatsapp_channel_url && <p className="text-rose-600 mt-1">{errors.whatsapp_channel_url}</p>}
+            </div>
+          </div>
+
+          {/* Play Store & Mobile App Links */}
+          <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-blue-600" />
+              <div>
+                <h3 className="text-sm font-black text-blue-950">Mobile App &amp; Play Store URL</h3>
+                <p className="text-[11px] text-blue-700">
+                  Used on the website Mobile App page and automatically appended with referral code (<code className="font-mono">&amp;referrer=CODE</code>) when Admins/Team share Play Store links.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block font-bold text-blue-900 mb-1">Google Play Store App URL</label>
+                <input
+                  type="url"
+                  value={data.play_store_app_url}
+                  onChange={(e) => setData("play_store_app_url", e.target.value)}
+                  placeholder="https://play.google.com/store/apps/details?id=com.ats.service.ats"
+                  className="w-full px-3.5 py-2.5 border border-blue-300 rounded-xl bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+                {errors.play_store_app_url && <p className="text-rose-600 mt-1">{errors.play_store_app_url}</p>}
+              </div>
+              <div>
+                <label className="block font-bold text-blue-900 mb-1">Apple App Store URL (Optional)</label>
+                <input
+                  type="url"
+                  value={data.app_store_url}
+                  onChange={(e) => setData("app_store_url", e.target.value)}
+                  placeholder="https://apps.apple.com/app/..."
+                  className="w-full px-3.5 py-2.5 border border-blue-300 rounded-xl bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+                {errors.app_store_url && <p className="text-rose-600 mt-1">{errors.app_store_url}</p>}
+              </div>
             </div>
           </div>
 

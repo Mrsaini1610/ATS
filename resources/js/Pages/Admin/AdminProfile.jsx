@@ -57,7 +57,7 @@ const PERM_GROUPS = [
 ];
 
 export default function AdminProfile({ userStats = {}, permissions = [] }) {
-  const { auth, flash } = usePage().props;
+  const { auth, flash, siteSettings } = usePage().props;
   const currentUser = auth?.admin;
   const isProfileIncomplete = Boolean(currentUser && currentUser.is_profile_complete === false);
   const missingFields = Array.isArray(currentUser?.missing_profile_fields) ? currentUser.missing_profile_fields : [];
@@ -67,6 +67,14 @@ export default function AdminProfile({ userStats = {}, permissions = [] }) {
   const [showOld, setShowOld] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [copiedReferral, setCopiedReferral] = useState(false);
+  const [copiedPlayLink, setCopiedPlayLink] = useState(false);
+
+  const playStoreBase = (siteSettings?.play_store_app_url || "https://play.google.com/store/apps/details?id=com.ats.service.ats").trim();
+  const buildReferralAppUrl = (code) => {
+    if (!code) return "";
+    const sep = playStoreBase.includes("?") ? "&" : "?";
+    return `${playStoreBase}${sep}referrer=${encodeURIComponent(code)}`;
+  };
 
   useEffect(() => {
     if (isProfileIncomplete) {
@@ -79,6 +87,13 @@ export default function AdminProfile({ userStats = {}, permissions = [] }) {
     navigator.clipboard?.writeText(currentUser.referral_code);
     setCopiedReferral(true);
     setTimeout(() => setCopiedReferral(false), 1800);
+  };
+
+  const handleCopyPlayStoreLink = () => {
+    if (!currentUser?.referral_code || typeof navigator === "undefined") return;
+    navigator.clipboard?.writeText(buildReferralAppUrl(currentUser.referral_code));
+    setCopiedPlayLink(true);
+    setTimeout(() => setCopiedPlayLink(false), 2000);
   };
 
   // Profile Update Form Hook
@@ -422,19 +437,29 @@ export default function AdminProfile({ userStats = {}, permissions = [] }) {
                       Member since {currentUser.created_at ? new Date(currentUser.created_at).toLocaleDateString() : "2026"}
                     </p>
                     {currentUser.referral_code && (
-                      <div className="mt-2 inline-flex items-center gap-2 px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded-xl">
-                        <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                        <span className="text-xs text-indigo-700 font-medium">My Referral Code:</span>
-                        <span className="text-xs font-extrabold tracking-wider text-indigo-900 font-mono">
-                          {currentUser.referral_code}
-                        </span>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded-xl">
+                          <Tag className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                          <span className="text-xs text-indigo-700 font-medium">My Referral Code:</span>
+                          <span className="text-xs font-extrabold tracking-wider text-indigo-900 font-mono">
+                            {currentUser.referral_code}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleCopyReferral}
+                            className="ml-1 inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer transition"
+                            title="Copy referral code"
+                          >
+                            {copiedReferral ? <><Check className="w-3 h-3 text-emerald-600" /> Copied</> : <><Copy className="w-3 h-3" /> Copy Code</>}
+                          </button>
+                        </div>
                         <button
                           type="button"
-                          onClick={handleCopyReferral}
-                          className="ml-1 inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-lg bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer transition"
-                          title="Copy referral code"
+                          onClick={handleCopyPlayStoreLink}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 shadow-xs cursor-pointer transition"
+                          title={buildReferralAppUrl(currentUser.referral_code)}
                         >
-                          {copiedReferral ? <><Check className="w-3 h-3 text-emerald-600" /> Copied</> : <><Copy className="w-3 h-3" /> Copy</>}
+                          {copiedPlayLink ? <><Check className="w-3.5 h-3.5" /> Play Store Referral Link Copied</> : <><Copy className="w-3.5 h-3.5" /> Copy App Referral Link</>}
                         </button>
                       </div>
                     )}

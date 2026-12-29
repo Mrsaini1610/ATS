@@ -1,6 +1,6 @@
 export default function ApplicationLogo(props) {
-    const lightLogo = props?.props?.light_logo_path ? `/storage/${props?.props?.light_logo_path}` : "/images/logo.png?v=6";
-    const darkLogo = props?.props?.dark_logo_path ? `/storage/${props?.props?.dark_logo_path}` : "/images/logo-dark.png?v=6";
+    const lightLogo = props?.props?.light_logo_path ? `/storage/${props?.props?.light_logo_path}` : "/images/logo.png?v=7";
+    const darkLogo = props?.props?.dark_logo_path ? `/storage/${props?.props?.dark_logo_path}` : "/images/logo-dark.png?v=7";
 
     return (
         <>

@@ -6,6 +6,7 @@ use App\Models\Admin;
 use App\Models\AdminNotification;
 use App\Models\EmailLog;
 use App\Models\Interview;
+use App\Models\ContactMessage;
 use App\Models\JobApplication;
 use App\Models\JobPost;
 use App\Models\User;
@@ -477,18 +478,45 @@ class MailService
             );
         }
 
-        // 2. Alert Super Admin & Support Mailbox
+        // 2. Alert Super Admin & Support Mailbox with clickable Inquiries link
         self::notifySuperAdmin(
             "New Contact Inquiry: {$name} - {$subject}",
             "User {$name} ({$email}) submitted a message via Contact Us form:\n\n{$msg}",
             [
-                'name'       => $name,
-                'email'      => $email,
-                'subject'    => $subject,
-                'message'    => $msg,
-                'ip'         => $contactMessage->ip ?? (function_exists('request') ? request()->ip() : null),
-                'created_at' => now()->format('d M Y, h:i A'),
-            ]
+                'type'                 => 'contact_inquiry',
+                'contact_message_id'   => $contactMessage->id,
+                'contact_message_uuid' => $contactMessage->uuid,
+                'name'                 => $name,
+                'email'                => $email,
+                'subject'              => $subject,
+                'message'              => $msg,
+                'ip'                   => $contactMessage->ip ?? (function_exists('request') ? request()->ip() : null),
+                'created_at'           => now()->format('d M Y, h:i A'),
+            ],
+            url('/admin/inquiries?inquiry=' . urlencode((string) ($contactMessage->uuid ?? '')))
+        );
+    }
+
+    /**
+     * Send reply email to a web Contact Inquiry from support@atstechnologyhiring.com.
+     */
+    public static function sendContactMessageReply(ContactMessage $inquiry, string $subject, string $replyBody): bool
+    {
+        return self::sendViewEmail(
+            $inquiry->email,
+            $subject,
+            'emails.contact_reply',
+            [
+                'recipientName'   => $inquiry->name ?: 'User',
+                'subjectText'     => $subject,
+                'replyBody'       => $replyBody,
+                'originalSubject' => $inquiry->subject ?: 'General Support Inquiry',
+                'originalMessage' => $inquiry->message ?? '',
+                'websiteUrl'      => self::getWebsiteUrl(),
+            ],
+            $inquiry->name ?: 'User',
+            self::getFromSupport(),
+            'ATS Support Team'
         );
     }
 

@@ -151,6 +151,7 @@ export default function RecruiterPipeline({
     joining_status: "joined",
     remarks: "",
   });
+  const [joiningErrors, setJoiningErrors] = useState({});
 
   const applyFilter = (overrides = {}) => {
     const query = {
@@ -206,10 +207,7 @@ export default function RecruiterPipeline({
   };
 
   const openJoiningForRow = (row = null) => {
-    if (row) {
-      if (row.result !== "passed") {
-        return;
-      }
+        if (row) {
       setJoiningForm({
         interview_uuid: row.uuid,
         candidate_name: row.candidate_name || "",
@@ -250,13 +248,16 @@ export default function RecruiterPipeline({
       });
     }
     setJoiningModal(true);
+    setJoiningErrors({});
   };
 
   const submitJoining = (e) => {
     e.preventDefault();
     setSavingJoining(true);
+    setJoiningErrors({});
     router.post(route("admin.recruiter-pipeline.joinings.store"), joiningForm, {
       preserveScroll: true,
+      onError: (errs) => setJoiningErrors(errs || {}),
       onSuccess: () => setJoiningModal(false),
       onFinish: () => setSavingJoining(false),
     });
@@ -1055,34 +1056,30 @@ export default function RecruiterPipeline({
             <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-slate-50">
               <div>
                 <h3 className="text-sm font-black text-gray-900">Joining Form &amp; Joining Letter</h3>
-                <p className="text-[11px] text-emerald-700 font-semibold">Allowed only for Interview Passed candidates ✓</p>
+                <p className="text-[11px] text-emerald-700 font-semibold">Fill Joining Details &amp; Generate Joining Letter directly ✓</p>
               </div>
               <button type="button" onClick={() => setJoiningModal(false)} className="p-1 text-gray-400 hover:text-gray-700 cursor-pointer"><X className="w-4 h-4" /></button>
             </div>
             <div className="p-6 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
-              {passedInterviews.length === 0 ? (
-                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">Joining Letter / Form Locked</p>
-                    <p className="text-[11px] mt-0.5">
-                      Abhi kisi bhi candidate ka interview <strong>PASS</strong> mark nahi hua hai. Pehle Interviews / Lineup me candidate ko Pass karein, uske baad hi Joining Form aur Joining Letter banega.
-                    </p>
-                  </div>
+              {Object.keys(joiningErrors).length > 0 && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 space-y-1">
+                  {Object.entries(joiningErrors).map(([k, v]) => (
+                    <p key={k}>• {Array.isArray(v) ? v[0] : v}</p>
+                  ))}
                 </div>
-              ) : (
+              )}
+              {passedInterviews.length > 0 && (
                 <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                  <label className="block font-bold text-emerald-900 mb-1 text-[11px]">Select Passed Interview Candidate *</label>
+                  <label className="block font-bold text-emerald-900 mb-1 text-[11px]">Quick-Fill from Lineup / Interview Candidate (Optional)</label>
                   <select
-                    required
                     value={joiningForm.interview_uuid}
                     onChange={(e) => handleSelectPassedInterview(e.target.value)}
                     className="w-full py-1.5 pl-3 pr-8 border border-emerald-300 rounded-lg bg-white text-xs leading-normal font-medium font-sans text-gray-800"
                   >
-                    <option value="">-- Choose Passed Candidate --</option>
+                    <option value="">-- Enter Details Manually or Choose Candidate --</option>
                     {passedInterviews.map((iv) => (
                       <option key={iv.uuid} value={iv.uuid}>
-                        {iv.candidate_name} ({iv.candidate_phone || "No Phone"}) — {iv.company_name} ({iv.job_title || "Role"}) • {iv.interview_date || "Passed"}
+                        {iv.candidate_name} ({iv.candidate_phone || "No Phone"}) — {iv.company_name} ({iv.job_title || "Role"}) • {iv.interview_date || "Lineup"}
                       </option>
                     ))}
                   </select>
@@ -1145,7 +1142,7 @@ export default function RecruiterPipeline({
               <button type="button" onClick={() => setJoiningModal(false)} className="px-4 py-2 border border-gray-200 rounded-xl text-xs font-bold cursor-pointer">Cancel</button>
               <button
                 type="submit"
-                disabled={savingJoining || !joiningForm.interview_uuid || passedInterviews.length === 0}
+                disabled={savingJoining}
                 className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 {savingJoining ? "Saving..." : "Save Joining Record"}

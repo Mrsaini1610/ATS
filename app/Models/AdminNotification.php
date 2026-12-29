@@ -58,6 +58,16 @@ class AdminNotification extends Model
 
         $type = strtolower((string) ($this->type ?? ''));
 
+        $inquiryUuid = $data['contact_message_uuid'] ?? null;
+        if (empty($inquiryUuid) && !empty($data['contact_message_id'])) {
+            $inquiryUuid = ContactMessage::where('id', $data['contact_message_id'])->value('uuid');
+        }
+        if (str_contains($type, 'inquiry') || str_contains($type, 'contact') || !empty($inquiryUuid) || str_contains(strtolower((string) $this->title), 'contact inquiry')) {
+            return !empty($inquiryUuid)
+                ? url('/admin/inquiries?inquiry=' . urlencode($inquiryUuid))
+                : url('/admin/inquiries');
+        }
+
         $appUuid = $data['application_uuid'] ?? null;
         if (empty($appUuid) && !empty($data['application_id'])) {
             $appUuid = JobApplication::where('id', $data['application_id'])->value('uuid');

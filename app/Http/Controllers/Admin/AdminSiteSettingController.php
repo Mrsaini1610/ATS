@@ -45,6 +45,8 @@ class AdminSiteSettingController extends Controller
         $validated = $request->validate([
             'whatsapp_channel_url'    => 'nullable|string|max:500',
             'enable_whatsapp_channel' => 'nullable|boolean',
+            'play_store_app_url'      => 'nullable|url|max:500',
+            'app_store_url'           => 'nullable|url|max:500',
             'facebook_url'            => 'nullable|string|max:500',
             'instagram_url'           => 'nullable|string|max:500',
             'twitter_url'             => 'nullable|string|max:500',
@@ -57,6 +59,8 @@ class AdminSiteSettingController extends Controller
         SiteSetting::setValues([
             'whatsapp_channel_url'    => trim((string) ($validated['whatsapp_channel_url'] ?? '')),
             'enable_whatsapp_channel' => $request->boolean('enable_whatsapp_channel', true) ? '1' : '0',
+            'play_store_app_url'      => trim((string) ($validated['play_store_app_url'] ?? '')) ?: 'https://play.google.com/store/apps/details?id=com.ats.service.ats',
+            'app_store_url'           => trim((string) ($validated['app_store_url'] ?? '')),
             'facebook_url'            => trim((string) ($validated['facebook_url'] ?? '#')) ?: '#',
             'instagram_url'           => trim((string) ($validated['instagram_url'] ?? '#')) ?: '#',
             'twitter_url'             => trim((string) ($validated['twitter_url'] ?? '#')) ?: '#',

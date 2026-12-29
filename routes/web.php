@@ -362,6 +362,14 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/recruiter-pipeline/joinings/{joining}/letter', [RecruiterPipelineController::class, 'downloadJoiningLetter'])->middleware('permission:view_recruiter_pipeline,view_all_recruiter_pipeline,manage_joining_forms,view_interviews,view_all_interviews')->name('recruiter-pipeline.joinings.letter');
         Route::delete('/recruiter-pipeline/joinings/{joining}', [RecruiterPipelineController::class, 'destroyJoining'])->middleware('permission:manage_joining_forms')->name('recruiter-pipeline.joinings.destroy');
 
+        // 8B-bis. Candidate Lineup Module (Direct Lineup Form -> Auto-adds to Users + Joining Letter)
+        Route::get('/lineups', [\App\Http\Controllers\Admin\LineupController::class, 'index'])->name('lineups.index');
+        Route::post('/lineups', [\App\Http\Controllers\Admin\LineupController::class, 'store'])->name('lineups.store');
+        Route::put('/lineups/{lineup}', [\App\Http\Controllers\Admin\LineupController::class, 'update'])->name('lineups.update');
+        Route::delete('/lineups/{lineup}', [\App\Http\Controllers\Admin\LineupController::class, 'destroy'])->name('lineups.destroy');
+        Route::post('/lineups/{lineup}/joining', [\App\Http\Controllers\Admin\LineupController::class, 'storeJoining'])->name('lineups.joining.store');
+        Route::get('/lineups/joinings/{joining}/letter', [\App\Http\Controllers\Admin\LineupController::class, 'downloadJoiningLetter'])->name('lineups.joining.letter');
+
         // 8C. Salary Slips & Experience Letters
         Route::get('/hr-documents', [HrDocumentController::class, 'index'])->middleware('permission:view_hr_documents,create_hr_documents,email_hr_documents,delete_hr_documents,manage_hr_documents')->name('hr-documents.index');
         Route::post('/hr-documents/salary-slips', [HrDocumentController::class, 'storeSalarySlip'])->middleware('permission:create_hr_documents,manage_hr_documents')->name('hr-documents.salary-slips.store');
@@ -403,10 +411,14 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::post('/skills/{skill}/toggle-status', [SkillController::class, 'toggleStatus'])->middleware('permission:status_skills')->name('skills.toggle-status');
         Route::delete('/skills/{skill}', [SkillController::class, 'destroy'])->middleware('permission:delete_skills')->name('skills.destroy');
 
-        // 11. Permissions & Access Control (Super Admin Exclusive)
+        // 11. Permissions & Access Control & Web Inquiries (Super Admin Exclusive)
         Route::middleware(['admin.auth:super_admin'])->group(function () {
             Route::get('/permissions', [PermissionController::class, 'index'])->name('permissions.index');
             Route::put('/permissions/{admin}', [PermissionController::class, 'update'])->name('permissions.update');
+
+            Route::get('/inquiries', [\App\Http\Controllers\Admin\InquiryController::class, 'index'])->name('inquiries.index');
+            Route::post('/inquiries/{inquiry}/reply', [\App\Http\Controllers\Admin\InquiryController::class, 'reply'])->name('inquiries.reply');
+            Route::post('/inquiries/{inquiry}/status', [\App\Http\Controllers\Admin\InquiryController::class, 'updateStatus'])->name('inquiries.status');
         });
 
         // 12. System Audit & Error Logs

@@ -7,6 +7,7 @@ use App\Models\JobApplication;
 use App\Models\JobPost;
 use App\Models\User;
 use App\Models\Company;
+use App\Models\ContactMessage;
 use App\Models\Interview;
 use App\Models\Task;
 use Illuminate\Http\Request;
@@ -27,15 +28,20 @@ class DashboardController extends Controller
 
         // Platform-wide stats for Super Admin & Admin
         $stats = [
-            'pendingJobs'         => JobPost::where('status', 'pending')->count(),
-            'activeJobs'          => JobPost::whereIn('status', ['approved', 'active'])->count(),
-            'totalUsers'          => User::count(),
-            'totalCompanies'      => Company::count(),
-            'totalApps'           => JobApplication::count(),
-            'shortlisted'         => JobApplication::where('status', 'shortlisted')->count(),
-            'scheduledInterviews' => Interview::where('status', 'scheduled')->count(),
-            'pendingTasks'        => Task::whereIn('status', ['pending', 'running'])->count(),
-            'hired'               => JobApplication::where('status', 'hired')->count(),
+            'pendingJobs'           => JobPost::where('status', 'pending')->count(),
+            'activeJobs'            => JobPost::whereIn('status', ['approved', 'active'])->count(),
+            'totalUsers'            => User::count(),
+            'totalAppRegistrations' => User::where('registered_from', 'app')->count(),
+            'todayAppRegistrations' => User::where('registered_from', 'app')->whereDate('created_at', today())->count(),
+            'todayRegistrations'    => User::whereDate('created_at', today())->count(),
+            'totalCompanies'        => Company::count(),
+            'totalApps'             => JobApplication::count(),
+            'shortlisted'           => JobApplication::where('status', 'shortlisted')->count(),
+            'scheduledInterviews'   => Interview::where('status', 'scheduled')->count(),
+            'pendingTasks'          => Task::whereIn('status', ['pending', 'running'])->count(),
+            'hired'                 => JobApplication::where('status', 'hired')->count(),
+            'pendingInquiries'      => $admin->isSuperAdmin() ? ContactMessage::where('status', 'pending')->count() : 0,
+            'totalInquiries'        => $admin->isSuperAdmin() ? ContactMessage::count() : 0,
         ];
 
         $pendingJobsList = JobPost::where('status', 'pending')
@@ -119,8 +125,11 @@ class DashboardController extends Controller
             'activeJobs'          => JobPost::where(function ($q) use ($admin) {
                 $q->where('assigned_to', $admin->id)->orWhere('created_by', $admin->id);
             })->whereIn('status', ['active', 'approved'])->count(),
-            'totalUsers'          => 0,
-            'totalCompanies'      => 0,
+            'totalUsers'            => 0,
+            'totalAppRegistrations' => 0,
+            'todayAppRegistrations' => 0,
+            'todayRegistrations'    => 0,
+            'totalCompanies'        => 0,
             'totalApps'           => (clone $appQuery)->count(),
             'shortlisted'         => (clone $appQuery)->where('status', 'shortlisted')->count(),
             'scheduledInterviews' => Interview::count(),

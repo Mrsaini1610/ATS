@@ -48,7 +48,7 @@
     <table class="meta-table">
         <tr>
             <td><strong>Issue Date:</strong> {{ now()->format('d M Y') }}</td>
-            <td style="text-align: right;"><strong>Interview Status:</strong> PASSED ✓</td>
+            <td style="text-align: right;"><strong>Status:</strong> {{ $joining->interview_id ? 'INTERVIEW PASSED ✓' : 'LINEUP CONFIRMED ✓' }}</td>
         </tr>
     </table>
 
@@ -57,7 +57,11 @@
     <p class="para">Dear <strong>{{ $joining->candidate_name }}</strong>,</p>
 
     <p class="para">
-        Following your successful performance and selection (<strong>Interview Passed</strong>), we are pleased to confirm your joining and appointment with
+        @if($joining->interview_id)
+            Following your successful performance and selection (<strong>Interview Passed</strong>), we are pleased to confirm your joining and appointment with
+        @else
+            Following your candidate lineup and selection confirmation, we are pleased to confirm your joining and appointment with
+        @endif
         <strong>{{ $joining->company_name }}</strong> as <strong>{{ $joining->designation }}</strong>.
     </p>
 
@@ -138,7 +142,7 @@
     </div>
 
     <div class="footer-note">
-        This Joining Letter is issued via ATS TECHNOLOGY PVT LTD Recruitment Portal only after verified Interview Pass confirmation.
+        This Joining Letter is issued via ATS TECHNOLOGY PVT LTD Recruitment Portal.
     </div>
 </body>
 </html>

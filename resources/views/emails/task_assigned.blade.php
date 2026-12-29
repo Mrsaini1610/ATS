@@ -106,7 +106,7 @@
             @if(isset($setting) && !empty($setting->light_logo_url))
                 <img src="{{ $setting->light_logo_url }}" alt="{{ $setting->site_name ?? 'Site Logo' }}" style="max-height: 50px;">
             @else
-                <img src="https://task.laraveldevelopmentcompany.com/images/logo.png" alt="Default Logo" style="max-height: 50px;">
+                <img src="{{ asset('images/logo.png?v=7') }}" alt="Default Logo" style="max-height: 50px;">
             @endif
         </div>
 

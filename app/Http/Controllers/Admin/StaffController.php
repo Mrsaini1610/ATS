@@ -100,15 +100,41 @@ class StaffController extends Controller
 
         $allowedRoles = $currentUser->isSuperAdmin() ? ['admin', 'team_member'] : ['team_member'];
 
+        $rawPhone = preg_replace('/\D/', '', (string) $request->input('phone', ''));
+        $normalizedPhone = $rawPhone !== '' ? substr($rawPhone, -10) : null;
+        $request->merge([
+            'email' => trim(strtolower((string) $request->input('email', ''))),
+            'username' => trim((string) $request->input('username', '')),
+            'phone' => $normalizedPhone,
+        ]);
+
         $validated = $request->validate([
             'name'              => 'required|string|max:255',
-            'username'          => 'required|string|max:255|unique:admins,username',
-            'email'             => 'required|email|max:255|unique:admins,email',
-            'phone'             => 'nullable|string|max:20',
+            'username'          => ['required', 'string', 'max:255', Rule::unique('admins', 'username')->whereNull('deleted_at')],
+            'email'             => ['required', 'email', 'max:255', Rule::unique('admins', 'email')->whereNull('deleted_at')],
+            'phone'             => ['nullable', 'digits:10'],
             'role'              => [$currentUser->isSuperAdmin() ? 'required' : 'nullable', Rule::in($allowedRoles)],
             'assigned_admin_id' => 'nullable',
             'permissions'       => 'nullable|array',
+        ], [
+            'username.unique' => 'This username is already taken by another Admin or Team Member.',
+            'email.unique'    => 'This email address is already registered for another Admin or Team Member.',
+            'phone.digits'    => 'Phone number must be exactly 10 digits.',
         ]);
+
+        if (!empty($normalizedPhone)) {
+            $duplicatePhone = Admin::whereNull('deleted_at')
+                ->where(function ($q) use ($normalizedPhone) {
+                    $q->where('phone', $normalizedPhone)
+                      ->orWhere('phone', 'like', "%{$normalizedPhone}");
+                })
+                ->exists();
+            if ($duplicatePhone) {
+                return redirect()->back()->withInput()->withErrors([
+                    'phone' => 'This phone number is already registered for another Admin or Team Member.',
+                ]);
+            }
+        }
 
         $role = $currentUser->isAdmin() ? 'team_member' : ($validated['role'] ?? 'team_member');
         $permissions = $validated['permissions'] ?? [];
@@ -188,16 +214,43 @@ class StaffController extends Controller
 
         $allowedRoles = $currentUser->isSuperAdmin() ? ['admin', 'team_member'] : ['team_member'];
 
+        $rawPhone = preg_replace('/\D/', '', (string) $request->input('phone', ''));
+        $normalizedPhone = $rawPhone !== '' ? substr($rawPhone, -10) : null;
+        $request->merge([
+            'email' => trim(strtolower((string) $request->input('email', ''))),
+            'username' => trim((string) $request->input('username', '')),
+            'phone' => $normalizedPhone,
+        ]);
+
         $validated = $request->validate([
             'name'              => 'required|string|max:255',
-            'username'          => ['required', 'string', 'max:255', Rule::unique('admins', 'username')->ignore($admin->id)],
-            'email'             => ['required', 'email', 'max:255', Rule::unique('admins', 'email')->ignore($admin->id)],
-            'phone'             => 'nullable|string|max:20',
+            'username'          => ['required', 'string', 'max:255', Rule::unique('admins', 'username')->whereNull('deleted_at')->ignore($admin->id)],
+            'email'             => ['required', 'email', 'max:255', Rule::unique('admins', 'email')->whereNull('deleted_at')->ignore($admin->id)],
+            'phone'             => ['nullable', 'digits:10'],
             'password'          => 'nullable|string|min:6',
             'role'              => [$currentUser->isSuperAdmin() ? 'required' : 'nullable', Rule::in($allowedRoles)],
             'assigned_admin_id' => 'nullable',
             'permissions'       => 'nullable|array',
+        ], [
+            'username.unique' => 'This username is already taken by another Admin or Team Member.',
+            'email.unique'    => 'This email address is already registered for another Admin or Team Member.',
+            'phone.digits'    => 'Phone number must be exactly 10 digits.',
         ]);
+
+        if (!empty($normalizedPhone)) {
+            $duplicatePhone = Admin::whereNull('deleted_at')
+                ->where('id', '!=', $admin->id)
+                ->where(function ($q) use ($normalizedPhone) {
+                    $q->where('phone', $normalizedPhone)
+                      ->orWhere('phone', 'like', "%{$normalizedPhone}");
+                })
+                ->exists();
+            if ($duplicatePhone) {
+                return redirect()->back()->withInput()->withErrors([
+                    'phone' => 'This phone number is already registered for another Admin or Team Member.',
+                ]);
+            }
+        }
 
         $role = $currentUser->isAdmin() ? 'team_member' : ($validated['role'] ?? 'team_member');
         $permissions = $validated['permissions'] ?? [];

@@ -49,9 +49,11 @@ export default function AdminLogin() {
           <div className="relative z-10 flex flex-col h-full justify-between">
             <div>
               <div className="flex items-center gap-3 mb-10">
-                <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
-                  <Briefcase className="w-5 h-5 text-white" />
-                </div>
+                <img
+                  src="/images/logo.png?v=7"
+                  alt="ATS Logo"
+                  className="w-11 h-11 rounded-2xl object-contain shadow-lg"
+                />
                 <div>
                   <p className="font-black text-xl leading-none tracking-tight">ATS</p>
                   <p className="text-blue-200 text-[10px] font-extrabold mt-1 tracking-[0.12em] uppercase">
