@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\CandidateJoining;
-use App\Models\CandidateLineup;
 use App\Models\User;
 
 class CandidateDuplicateService
@@ -38,7 +37,7 @@ class CandidateDuplicateService
     }
 
     /**
-     * Find duplicate phone/email across candidate Users table.
+     * Find duplicate phone/email across candidate Users table (covers both Users & Lineups).
      *
      * @return array{phone:?User,email:?User}
      */
@@ -64,40 +63,6 @@ class CandidateDuplicateService
             $q = User::query();
             if ($ignoreUserId) {
                 $q->where('id', '!=', $ignoreUserId);
-            }
-            $emailMatch = $q->whereRaw('LOWER(TRIM(COALESCE(email, ""))) = ?', [$normEmail])->first();
-        }
-
-        return ['phone' => $phoneMatch, 'email' => $emailMatch];
-    }
-
-    /**
-     * Find duplicate phone/email across candidate_lineups table.
-     *
-     * @return array{phone:?CandidateLineup,email:?CandidateLineup}
-     */
-    public static function checkLineupDuplicates(?string $phone, ?string $email, ?int $ignoreLineupId = null): array
-    {
-        $normPhone = self::normalizePhone($phone);
-        $normEmail = self::normalizeEmail($email);
-
-        $phoneMatch = null;
-        if ($normPhone !== '') {
-            $q = CandidateLineup::query();
-            if ($ignoreLineupId) {
-                $q->where('id', '!=', $ignoreLineupId);
-            }
-            $phoneMatch = $q->where(function ($sub) use ($normPhone) {
-                $sub->where('phone', $normPhone)
-                    ->orWhereRaw("RIGHT(REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), '+', ''), ' ', ''), '-', ''), 10) = ?", [$normPhone]);
-            })->first();
-        }
-
-        $emailMatch = null;
-        if ($normEmail !== '') {
-            $q = CandidateLineup::query();
-            if ($ignoreLineupId) {
-                $q->where('id', '!=', $ignoreLineupId);
             }
             $emailMatch = $q->whereRaw('LOWER(TRIM(COALESCE(email, ""))) = ?', [$normEmail])->first();
         }

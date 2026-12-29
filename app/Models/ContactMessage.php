@@ -19,7 +19,7 @@ class ContactMessage extends Model
         'is_read',
         'status',
         'replied_at',
-        'replied_by',
+        'replied_by_uuid',
         'ip',
         'user_agent',
     ];
@@ -31,12 +31,12 @@ class ContactMessage extends Model
 
     public function replies()
     {
-        return $this->hasMany(ContactMessageReply::class)->latest();
+        return $this->hasMany(ContactMessageReply::class, 'contact_message_uuid', 'uuid')->latest();
     }
 
     public function repliedBy()
     {
-        return $this->belongsTo(Admin::class, 'replied_by');
+        return $this->belongsTo(Admin::class, 'replied_by_uuid', 'uuid');
     }
 
     public function uniqueIds()

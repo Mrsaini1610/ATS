@@ -15,6 +15,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'uuid', 'category_id', 'username', 'full_name', 'email', 'phone', 'password', 'created_by',
+        'is_lineup', 'lineup_created_by_uuid', 'lineup_owner_admin_uuid', 'lineup_company_name', 'lineup_category', 'lineup_date', 'lineup_status', 'lineup_remarks',
         'referral_code_used', 'referred_by_admin_id', 'referral_filled_by_admin_id', 'referred_at',
         'registered_from',
         'gender', 'dob', 'total_experience_years', 'current_ctc', 'expected_ctc',
@@ -52,6 +53,8 @@ class User extends Authenticatable
         'is_profile_complete'          => 'boolean',
         'profile_prompt_snoozed_until' => 'datetime',
         'is_open_to_work'              => 'boolean',
+        'is_lineup'                    => 'boolean',
+        'lineup_date'                  => 'date',
         'referred_at'                  => 'datetime',
     ];
 
@@ -227,6 +230,26 @@ class User extends Authenticatable
     public function category()
     {
         return $this->belongsTo(Category::class, 'category_id');
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(Admin::class, 'created_by');
+    }
+
+    public function lineupCreator()
+    {
+        return $this->belongsTo(Admin::class, 'lineup_created_by_uuid', 'uuid');
+    }
+
+    public function lineupOwnerAdmin()
+    {
+        return $this->belongsTo(Admin::class, 'lineup_owner_admin_uuid', 'uuid');
+    }
+
+    public function joining()
+    {
+        return $this->hasOne(CandidateJoining::class, 'candidate_uuid', 'uuid')->latestOfMany();
     }
 
     public function referredByAdmin()

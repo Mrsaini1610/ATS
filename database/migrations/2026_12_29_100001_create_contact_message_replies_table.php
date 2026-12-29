@@ -16,8 +16,8 @@ return new class extends Migration
                 if (!Schema::hasColumn('contact_messages', 'replied_at')) {
                     $table->timestamp('replied_at')->nullable()->after('status');
                 }
-                if (!Schema::hasColumn('contact_messages', 'replied_by')) {
-                    $table->unsignedBigInteger('replied_by')->nullable()->after('replied_at');
+                if (!Schema::hasColumn('contact_messages', 'replied_by_uuid')) {
+                    $table->char('replied_by_uuid', 36)->nullable()->after('replied_at')->index();
                 }
             });
         }
@@ -26,8 +26,8 @@ return new class extends Migration
             Schema::create('contact_message_replies', function (Blueprint $table) {
                 $table->id();
                 $table->uuid('uuid')->unique();
-                $table->foreignId('contact_message_id')->constrained('contact_messages')->cascadeOnDelete();
-                $table->unsignedBigInteger('admin_id')->nullable();
+                $table->char('contact_message_uuid', 36)->index();
+                $table->char('admin_uuid', 36)->nullable()->index();
                 $table->string('to_email');
                 $table->string('subject');
                 $table->text('body');
@@ -35,7 +35,7 @@ return new class extends Migration
                 $table->text('error_message')->nullable();
                 $table->timestamps();
 
-                $table->index(['contact_message_id', 'created_at']);
+                $table->index(['contact_message_uuid', 'created_at'], 'cmr_msg_uuid_created_idx');
             });
         }
     }
@@ -45,7 +45,7 @@ return new class extends Migration
         Schema::dropIfExists('contact_message_replies');
         if (Schema::hasTable('contact_messages')) {
             Schema::table('contact_messages', function (Blueprint $table) {
-                foreach (['replied_by', 'replied_at', 'status'] as $col) {
+                foreach (['replied_by_uuid', 'replied_at', 'status'] as $col) {
                     if (Schema::hasColumn('contact_messages', $col)) {
                         $table->dropColumn($col);
                     }

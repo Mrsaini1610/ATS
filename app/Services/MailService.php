@@ -484,7 +484,6 @@ class MailService
             "User {$name} ({$email}) submitted a message via Contact Us form:\n\n{$msg}",
             [
                 'type'                 => 'contact_inquiry',
-                'contact_message_id'   => $contactMessage->id,
                 'contact_message_uuid' => $contactMessage->uuid,
                 'name'                 => $name,
                 'email'                => $email,

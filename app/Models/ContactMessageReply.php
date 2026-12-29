@@ -12,14 +12,16 @@ class ContactMessageReply extends Model
 
     protected $fillable = [
         'uuid',
-        'contact_message_id',
-        'admin_id',
+        'contact_message_uuid',
+        'admin_uuid',
         'to_email',
         'subject',
         'body',
         'status',
         'error_message',
     ];
+
+    protected $hidden = ['id'];
 
     protected static function booted(): void
     {
@@ -30,11 +32,11 @@ class ContactMessageReply extends Model
 
     public function contactMessage()
     {
-        return $this->belongsTo(ContactMessage::class);
+        return $this->belongsTo(ContactMessage::class, 'contact_message_uuid', 'uuid');
     }
 
     public function admin()
     {
-        return $this->belongsTo(Admin::class, 'admin_id');
+        return $this->belongsTo(Admin::class, 'admin_uuid', 'uuid');
     }
 }

@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Admin;
 use App\Models\CandidateJoining;
-use App\Models\CandidateLineup;
 use App\Models\Category;
 use App\Models\Company;
 use App\Models\User;
@@ -32,12 +31,15 @@ class LineupController extends Controller
         return $admin;
     }
 
-    protected function canAccessLineup(Admin $admin, CandidateLineup $lineup): bool
+    protected function canAccessLineup(Admin $admin, User $user): bool
     {
+        if (!$user->is_lineup) {
+            return false;
+        }
         if ($admin->isSuperAdmin()) {
             return true;
         }
-        return (int) $lineup->created_by === (int) $admin->id;
+        return $user->lineup_created_by_uuid === $admin->uuid || (int) $user->created_by === (int) $admin->id;
     }
 
     public function index(Request $request): Response
@@ -50,57 +52,54 @@ class LineupController extends Controller
         $memberFilter = trim((string) $request->input('member_filter', 'all'));
         $statusFilter = trim((string) $request->input('status', 'all'));
 
-        $query = CandidateLineup::with([
-            'creator:id,uuid,name,email,role,created_by,referral_code',
-            'ownerAdmin:id,uuid,name,email,role',
-            'referredByAdmin:id,uuid,name,role,referral_code',
-            'user:id,uuid,full_name,phone,email,referral_code_used,referred_by_admin_id',
-            'joining',
-        ])->latest();
+        $query = User::query()
+            ->where('is_lineup', true)
+            ->with([
+                'lineupCreator:id,uuid,name,email,role,created_by,referral_code',
+                'creator:id,uuid,name,email,role,created_by,referral_code',
+                'lineupOwnerAdmin:id,uuid,name,email,role',
+                'referredByAdmin:id,uuid,name,role,referral_code',
+                'joining',
+            ])
+            ->latest();
 
         if (!$isSuperAdmin) {
-            // Admin & Team Member strictly see only candidates they themselves added to Lineup
-            $query->where('created_by', $admin->id);
+            // Admin & Team Member strictly see only lineup candidates they added (UUID scoped)
+            $query->where('lineup_created_by_uuid', $admin->uuid);
         } else {
             if ($adminFilter !== '' && $adminFilter !== 'all') {
-                $targetAdmin = Admin::where('uuid', $adminFilter)->first();
-                if ($targetAdmin) {
-                    $query->where('owner_admin_id', $targetAdmin->id);
-                }
+                $query->where('lineup_owner_admin_uuid', $adminFilter);
             }
             if ($memberFilter !== '' && $memberFilter !== 'all') {
-                $targetMember = Admin::where('uuid', $memberFilter)->first();
-                if ($targetMember) {
-                    $query->where('created_by', $targetMember->id);
-                }
+                $query->where('lineup_created_by_uuid', $memberFilter);
             }
         }
 
         if ($statusFilter !== '' && $statusFilter !== 'all') {
-            $query->where('status', $statusFilter);
+            $query->where('lineup_status', $statusFilter);
         }
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
+                $q->where('full_name', 'like', "%{$search}%")
                   ->orWhere('phone', 'like', "%{$search}%")
                   ->orWhere('email', 'like', "%{$search}%")
                   ->orWhere('city', 'like', "%{$search}%")
-                  ->orWhere('company_name', 'like', "%{$search}%")
+                  ->orWhere('lineup_company_name', 'like', "%{$search}%")
                   ->orWhere('job_title', 'like', "%{$search}%");
             });
         }
 
-        $lineups = $query->get()->map(function (CandidateLineup $l) {
-            $creator = $l->creator;
-            $owner = $l->ownerAdmin;
-            $referredBy = $l->referredByAdmin ?: $creator;
-            $joining = $l->joining;
+        $lineups = $query->get()->map(function (User $u) {
+            $creator = $u->lineupCreator ?: $u->creator;
+            $owner = $u->lineupOwnerAdmin;
+            $referredBy = $u->referredByAdmin ?: $creator;
+            $joining = $u->joining;
 
             $hierarchyLabel = 'Direct';
             if ($creator) {
                 if ($creator->role === 'team_member') {
-                    $adminName = $owner && $owner->id !== $creator->id ? $owner->name : 'Super Admin';
+                    $adminName = $owner && $owner->uuid !== $creator->uuid ? $owner->name : 'Super Admin';
                     $hierarchyLabel = "{$adminName} → {$creator->name}";
                 } elseif ($creator->role === 'admin') {
                     $hierarchyLabel = "{$creator->name} (Admin)";
@@ -110,26 +109,26 @@ class LineupController extends Controller
             }
 
             return [
-                'uuid'                  => $l->uuid,
-                'user_uuid'             => $l->user?->uuid,
-                'name'                  => $l->name,
-                'phone'                 => $l->phone,
-                'email'                 => $l->email,
-                'dob'                   => $l->dob ? $l->dob->format('Y-m-d') : '',
-                'dob_label'             => $l->dob ? $l->dob->format('d M Y') : '—',
-                'qualification'         => $l->qualification,
-                'job_title'             => $l->job_title,
-                'experience'            => $l->experience,
-                'category'              => $l->category,
-                'skills'                => $l->skills ?: [],
-                'state'                 => $l->state,
-                'city'                  => $l->city,
-                'area'                  => $l->area,
-                'company_name'          => $l->company_name,
-                'lineup_date'           => $l->lineup_date ? $l->lineup_date->format('Y-m-d') : null,
-                'lineup_date_label'     => $l->lineup_date ? $l->lineup_date->format('d M Y') : ($l->created_at ? $l->created_at->format('d M Y') : '—'),
-                'status'                => $l->status ?: 'lined_up',
-                'remarks'               => $l->remarks,
+                'uuid'                  => $u->uuid,
+                'user_uuid'             => $u->uuid,
+                'name'                  => $u->full_name ?: ($u->username ?? 'Candidate'),
+                'phone'                 => $u->phone,
+                'email'                 => $u->email,
+                'dob'                   => $u->dob ? $u->dob->format('Y-m-d') : '',
+                'dob_label'             => $u->dob ? $u->dob->format('d M Y') : '—',
+                'qualification'         => $u->education,
+                'job_title'             => $u->job_title,
+                'experience'            => $u->total_experience_years ? "{$u->total_experience_years} Years" : 'Fresher',
+                'category'              => $u->lineup_category,
+                'skills'                => is_array($u->skills) ? $u->skills : [],
+                'state'                 => $u->state,
+                'city'                  => $u->city,
+                'area'                  => $u->area,
+                'company_name'          => $u->lineup_company_name,
+                'lineup_date'           => $u->lineup_date ? $u->lineup_date->format('Y-m-d') : null,
+                'lineup_date_label'     => $u->lineup_date ? $u->lineup_date->format('d M Y') : ($u->created_at ? $u->created_at->format('d M Y') : '—'),
+                'status'                => $u->lineup_status ?: 'lined_up',
+                'remarks'               => $u->lineup_remarks,
                 'creator_uuid'          => $creator?->uuid,
                 'creator_name'          => $creator?->name ?? 'Admin',
                 'creator_role'          => $creator?->role ?? 'admin',
@@ -139,9 +138,9 @@ class LineupController extends Controller
                 'referred_by_admin_uuid'=> $referredBy?->uuid,
                 'referred_by_name'      => $referredBy?->name ?? ($creator?->name ?? 'Admin'),
                 'referred_by_role'      => $referredBy?->role ?? ($creator?->role ?? 'admin'),
-                'referral_code'         => $l->referral_code ?: ($l->user?->referral_code_used ?: $referredBy?->referral_code),
-                'created_at'            => $l->created_at ? $l->created_at->format('d M Y, h:i A') : null,
-                'joining'         => $joining ? [
+                'referral_code'         => $u->referral_code_used ?: $referredBy?->referral_code,
+                'created_at'            => $u->created_at ? $u->created_at->format('d M Y, h:i A') : null,
+                'joining'               => $joining ? [
                     'uuid'               => $joining->uuid,
                     'company_name'       => $joining->company_name,
                     'designation'        => $joining->designation,
@@ -165,6 +164,7 @@ class LineupController extends Controller
         if ($isSuperAdmin) {
             $allStaff = Admin::where('status', 1)->orderBy('name')->get(['id', 'uuid', 'name', 'role', 'created_by']);
             $staffById = $allStaff->keyBy('id');
+            $staffByUuid = $allStaff->keyBy('uuid');
 
             $adminsList = $allStaff->whereIn('role', ['admin', 'super_admin'])->map(fn ($a) => [
                 'uuid' => $a->uuid,
@@ -179,20 +179,20 @@ class LineupController extends Controller
                 'admin_uuid' => $a->created_by ? ($staffById[$a->created_by]->uuid ?? null) : null,
             ])->values();
 
-            $allLineupsRaw = CandidateLineup::with('joining:id,lineup_id,joining_status')->get();
+            $allLineupsRaw = User::where('is_lineup', true)->with('joining:uuid,candidate_uuid,joining_status')->get();
             $grouped = [];
             foreach ($allLineupsRaw as $row) {
-                $creator = $staffById[$row->created_by] ?? null;
-                $owner = $staffById[$row->owner_admin_id] ?? $creator;
+                $creator = $row->lineup_created_by_uuid ? ($staffByUuid[$row->lineup_created_by_uuid] ?? null) : null;
+                $owner = $row->lineup_owner_admin_uuid ? ($staffByUuid[$row->lineup_owner_admin_uuid] ?? $creator) : $creator;
                 $ownerKey = $owner ? (string) $owner->uuid : 'direct';
                 if (!isset($grouped[$ownerKey])) {
                     $grouped[$ownerKey] = [
-                        'admin_uuid'    => $owner?->uuid ?? 'direct',
-                        'admin_name'    => $owner?->name ?? 'Super Admin',
-                        'admin_role'    => $owner?->role ?? 'super_admin',
-                        'total'         => 0,
-                        'joined'        => 0,
-                        'members'       => [],
+                        'admin_uuid' => $owner?->uuid ?? 'direct',
+                        'admin_name' => $owner?->name ?? 'Super Admin',
+                        'admin_role' => $owner?->role ?? 'super_admin',
+                        'total'      => 0,
+                        'joined'     => 0,
+                        'members'    => [],
                     ];
                 }
                 $grouped[$ownerKey]['total']++;
@@ -311,18 +311,15 @@ class LineupController extends Controller
             'email.email'            => 'Please enter a valid email address.',
         ]);
 
-        // Duplicate check across BOTH candidate_lineups and users tables
+        // Duplicate check directly against existing users table
         $userDup = CandidateDuplicateService::checkUserDuplicates($normPhone, $normEmail);
-        $lineupDup = CandidateDuplicateService::checkLineupDuplicates($normPhone, $normEmail);
-
         $dupErrors = [];
-        if ($userDup['phone'] || $lineupDup['phone']) {
-            $dupErrors['phone'] = "Mobile number {$normPhone} is already registered (" . ($lineupDup['phone'] ? 'Lineup' : 'Users') . "). Duplicate upload not allowed.";
+        if ($userDup['phone']) {
+            $dupErrors['phone'] = "Mobile number {$normPhone} is already registered in Users/Lineup. Duplicate upload not allowed.";
         }
-        if ($normEmail !== '' && ($userDup['email'] || $lineupDup['email'])) {
-            $dupErrors['email'] = "Email address {$normEmail} is already registered (" . ($lineupDup['email'] ? 'Lineup' : 'Users') . "). Duplicate upload not allowed.";
+        if ($normEmail !== '' && $userDup['email']) {
+            $dupErrors['email'] = "Email address {$normEmail} is already registered in Users/Lineup. Duplicate upload not allowed.";
         }
-
         if (!empty($dupErrors)) {
             return redirect()->back()->withInput()->withErrors($dupErrors)->with('error', collect($dupErrors)->first());
         }
@@ -334,7 +331,13 @@ class LineupController extends Controller
             ? [$categoryModel->name]
             : (!empty($validated['category']) ? [$validated['category']] : null);
 
-        $ownerAdminId = $actor->isTeamMember() ? ($actor->created_by ?: $actor->id) : $actor->id;
+        $ownerAdminUuid = $actor->uuid;
+        if ($actor->isTeamMember() && $actor->created_by) {
+            $managerUuid = Admin::where('id', $actor->created_by)->value('uuid');
+            if ($managerUuid) {
+                $ownerAdminUuid = $managerUuid;
+            }
+        }
 
         // Resolve Reference / Referral attribution (defaults to currently logged-in Admin/Team Member)
         $canPickOtherRef = $actor->isSuperAdmin() || $actor->isAdmin() || in_array('manage_referrals', $actor->permissionList(), true);
@@ -359,84 +362,63 @@ class LineupController extends Controller
         }
         $resolvedRefCode = $referredAdmin->referral_code ?: ($rawRefCode !== '' ? $rawRefCode : null);
 
-        $lineup = null;
-        DB::transaction(function () use ($validated, $normPhone, $normEmail, $skills, $actor, $ownerAdminId, $referredAdmin, $resolvedRefCode, &$lineup) {
-            $baseSlug = Str::slug($validated['name']) ?: 'candidate';
-            $username = $baseSlug . '-' . rand(1000, 9999);
-            while (User::where('username', $username)->exists()) {
-                $username = $baseSlug . '-' . rand(10000, 99999);
-            }
+        $baseSlug = Str::slug($validated['name']) ?: 'candidate';
+        $username = $baseSlug . '-' . rand(1000, 9999);
+        while (User::where('username', $username)->exists()) {
+            $username = $baseSlug . '-' . rand(10000, 99999);
+        }
 
-            // Also add into users table with reference attribution so Users shows Kisne Add / Refer Kiya
-            $user = User::create([
-                'uuid'                        => (string) Str::uuid(),
-                'full_name'                   => $validated['name'],
-                'username'                    => $username,
-                'phone'                       => $normPhone,
-                'email'                       => $normEmail !== '' ? $normEmail : null,
-                'dob'                         => $validated['dob'],
-                'education'                   => $validated['qualification'],
-                'state'                       => $validated['state'],
-                'city'                        => $validated['city'],
-                'area'                        => $validated['area'],
-                'job_title'                   => $validated['jobTitle'] ?? null,
-                'bio'                         => $validated['jobTitle'] ?? null,
-                'skills'                      => $skills,
-                'total_experience_years'      => preg_replace('/[^0-9]/', '', (string) ($validated['experience'] ?? '0')) ?: null,
-                'registered_from'             => 'web',
-                'is_online'                   => true,
-                'created_by'                  => $actor->id,
-                'referral_code_used'          => $resolvedRefCode,
-                'referred_by_admin_id'        => $referredAdmin->id,
-                'referral_filled_by_admin_id' => $actor->id,
-                'referred_at'                 => now(),
-                'password'                    => Hash::make('Password@123'),
-            ]);
-
-            $lineup = CandidateLineup::create([
-                'user_id'              => $user->id,
-                'created_by'           => $actor->id,
-                'owner_admin_id'       => $ownerAdminId,
-                'referred_by_admin_id' => $referredAdmin->id,
-                'referral_code'        => $resolvedRefCode,
-                'name'                 => $validated['name'],
-                'phone'          => $normPhone,
-                'email'          => $normEmail !== '' ? $normEmail : null,
-                'dob'            => $validated['dob'],
-                'qualification'  => $validated['qualification'],
-                'job_title'      => $validated['jobTitle'] ?? null,
-                'experience'     => $validated['experience'] ?? 'Fresher',
-                'category'       => $validated['category'] ?? null,
-                'skills'         => $skills,
-                'state'          => $validated['state'],
-                'city'           => $validated['city'],
-                'area'           => $validated['area'],
-                'company_name'   => $validated['company_name'] ?? null,
-                'lineup_date'    => $validated['lineup_date'] ?? now()->toDateString(),
-                'status'         => $validated['status'] ?? 'lined_up',
-                'remarks'        => $validated['remarks'] ?? null,
-            ]);
-        });
+        $user = User::create([
+            'uuid'                        => (string) Str::uuid(),
+            'full_name'                   => $validated['name'],
+            'username'                    => $username,
+            'phone'                       => $normPhone,
+            'email'                       => $normEmail !== '' ? $normEmail : null,
+            'dob'                         => $validated['dob'],
+            'education'                   => $validated['qualification'],
+            'state'                       => $validated['state'],
+            'city'                        => $validated['city'],
+            'area'                        => $validated['area'],
+            'job_title'                   => $validated['jobTitle'] ?? null,
+            'bio'                         => $validated['jobTitle'] ?? null,
+            'skills'                      => $skills,
+            'total_experience_years'      => preg_replace('/[^0-9]/', '', (string) ($validated['experience'] ?? '0')) ?: null,
+            'registered_from'             => 'web',
+            'is_online'                   => true,
+            'created_by'                  => $actor->id,
+            'is_lineup'                   => true,
+            'lineup_created_by_uuid'      => $actor->uuid,
+            'lineup_owner_admin_uuid'     => $ownerAdminUuid,
+            'lineup_company_name'         => $validated['company_name'] ?? null,
+            'lineup_category'             => $validated['category'] ?? null,
+            'lineup_date'                 => $validated['lineup_date'] ?? now()->toDateString(),
+            'lineup_status'               => $validated['status'] ?? 'lined_up',
+            'lineup_remarks'              => $validated['remarks'] ?? null,
+            'referral_code_used'          => $resolvedRefCode,
+            'referred_by_admin_id'        => $referredAdmin->id,
+            'referral_filled_by_admin_id' => $actor->id,
+            'referred_at'                 => now(),
+            'password'                    => Hash::make('Password@123'),
+        ]);
 
         AuditLogService::log(
             action: 'lineup_candidate_added',
-            description: "{$actor->name} added candidate {$lineup->name} ({$lineup->phone}) to Lineup & Users.",
+            description: "{$actor->name} added candidate {$user->full_name} ({$user->phone}) in Users & Lineup.",
             details: [
-                'lineup_id' => $lineup->id,
-                'user_id'   => $lineup->user_id,
-                'phone'     => $lineup->phone,
-                'company'   => $lineup->company_name,
+                'user_uuid' => $user->uuid,
+                'phone'     => $user->phone,
+                'company'   => $user->lineup_company_name,
             ],
             module: 'lineups',
-            entity: $lineup,
+            entity: $user,
             status: 'success',
             actor: $actor
         );
 
-        return redirect()->back()->with('success', 'Candidate added to Lineup and registered in Users list!');
+        return redirect()->back()->with('success', 'Candidate added to Users & Lineup list!');
     }
 
-    public function update(Request $request, CandidateLineup $lineup)
+    public function update(Request $request, User $lineup)
     {
         $actor = $this->currentAdmin();
         if (!$this->canAccessLineup($actor, $lineup)) {
@@ -470,14 +452,12 @@ class LineupController extends Controller
             'referral_code'        => 'nullable|string|max:32',
         ]);
 
-        $userDup = CandidateDuplicateService::checkUserDuplicates($normPhone, $normEmail, $lineup->user_id);
-        $lineupDup = CandidateDuplicateService::checkLineupDuplicates($normPhone, $normEmail, $lineup->id);
-
+        $userDup = CandidateDuplicateService::checkUserDuplicates($normPhone, $normEmail, $lineup->id);
         $dupErrors = [];
-        if ($userDup['phone'] || $lineupDup['phone']) {
+        if ($userDup['phone']) {
             $dupErrors['phone'] = "Mobile number {$normPhone} is already used by another candidate.";
         }
-        if ($normEmail !== '' && ($userDup['email'] || $lineupDup['email'])) {
+        if ($normEmail !== '' && $userDup['email']) {
             $dupErrors['email'] = "Email {$normEmail} is already used by another candidate.";
         }
         if (!empty($dupErrors)) {
@@ -502,51 +482,32 @@ class LineupController extends Controller
         }
         $resolvedRefCode = $referredAdmin->referral_code ?: ($rawRefCode !== '' ? $rawRefCode : null);
 
-        DB::transaction(function () use ($validated, $normPhone, $normEmail, $lineup, $referredAdmin, $resolvedRefCode, $actor) {
-            $lineup->update([
-                'referred_by_admin_id' => $referredAdmin->id,
-                'referral_code'        => $resolvedRefCode,
-                'name'                 => $validated['name'],
-                'phone'                => $normPhone,
-                'email'                => $normEmail !== '' ? $normEmail : null,
-                'dob'                  => $validated['dob'],
-                'qualification'        => $validated['qualification'],
-                'job_title'            => $validated['jobTitle'] ?? null,
-                'experience'           => $validated['experience'] ?? 'Fresher',
-                'category'             => $validated['category'] ?? null,
-                'state'                => $validated['state'],
-                'city'                 => $validated['city'],
-                'area'                 => $validated['area'],
-                'company_name'         => $validated['company_name'] ?? null,
-                'lineup_date'          => $validated['lineup_date'] ?? $lineup->lineup_date,
-                'status'               => $validated['status'] ?? $lineup->status,
-                'remarks'              => $validated['remarks'] ?? null,
-            ]);
+        $lineup->update([
+            'full_name'                   => $validated['name'],
+            'phone'                       => $normPhone,
+            'email'                       => $normEmail !== '' ? $normEmail : null,
+            'dob'                         => $validated['dob'],
+            'education'                   => $validated['qualification'],
+            'state'                       => $validated['state'],
+            'city'                        => $validated['city'],
+            'area'                        => $validated['area'],
+            'job_title'                   => $validated['jobTitle'] ?? null,
+            'total_experience_years'      => preg_replace('/[^0-9]/', '', (string) ($validated['experience'] ?? '0')) ?: null,
+            'lineup_company_name'         => $validated['company_name'] ?? null,
+            'lineup_category'             => $validated['category'] ?? null,
+            'lineup_date'                 => $validated['lineup_date'] ?? $lineup->lineup_date,
+            'lineup_status'               => $validated['status'] ?? $lineup->lineup_status,
+            'lineup_remarks'              => $validated['remarks'] ?? null,
+            'referral_code_used'          => $resolvedRefCode,
+            'referred_by_admin_id'        => $referredAdmin->id,
+            'referral_filled_by_admin_id' => $lineup->referral_filled_by_admin_id ?: $actor->id,
+            'referred_at'                 => $lineup->referred_at ?: now(),
+        ]);
 
-            if ($lineup->user) {
-                $lineup->user->update([
-                    'full_name'                   => $validated['name'],
-                    'phone'                       => $normPhone,
-                    'email'                       => $normEmail !== '' ? $normEmail : null,
-                    'dob'                         => $validated['dob'],
-                    'education'                   => $validated['qualification'],
-                    'state'                       => $validated['state'],
-                    'city'                        => $validated['city'],
-                    'area'                        => $validated['area'],
-                    'job_title'                   => $validated['jobTitle'] ?? null,
-                    'total_experience_years'      => preg_replace('/[^0-9]/', '', (string) ($validated['experience'] ?? '0')) ?: null,
-                    'referral_code_used'          => $resolvedRefCode,
-                    'referred_by_admin_id'        => $referredAdmin->id,
-                    'referral_filled_by_admin_id' => $lineup->user->referral_filled_by_admin_id ?: $actor->id,
-                    'referred_at'                 => $lineup->user->referred_at ?: now(),
-                ]);
-            }
-        });
-
-        return redirect()->back()->with('success', 'Lineup record updated successfully.');
+        return redirect()->back()->with('success', 'Lineup candidate updated successfully.');
     }
 
-    public function storeJoining(Request $request, CandidateLineup $lineup)
+    public function storeJoining(Request $request, User $lineup)
     {
         $actor = $this->currentAdmin();
         if (!$this->canAccessLineup($actor, $lineup)) {
@@ -564,11 +525,11 @@ class LineupController extends Controller
             'remarks'        => 'nullable|string|max:2000',
         ]);
 
-        $existingForLineup = CandidateJoining::where('lineup_id', $lineup->id)->first();
+        $existingJoining = CandidateJoining::where('candidate_uuid', $lineup->uuid)->first();
         $dup = CandidateDuplicateService::checkJoiningDuplicates(
             $lineup->phone,
             $lineup->email,
-            $existingForLineup?->id
+            $existingJoining?->id
         );
         if ($dup['phone']) {
             return redirect()->back()->withErrors([
@@ -582,18 +543,17 @@ class LineupController extends Controller
         }
 
         $company = Company::where('name', $validated['company_name'])->first();
+        $creatorAdmin = $lineup->lineupCreator ?: $lineup->creator;
 
         $joining = CandidateJoining::updateOrCreate(
-            ['lineup_id' => $lineup->id],
+            ['candidate_uuid' => $lineup->uuid],
             [
-                'lineup_uuid'     => $lineup->uuid,
-                'candidate_id'    => $lineup->user_id,
-                'candidate_uuid'  => $lineup->user?->uuid,
-                'candidate_name'  => $lineup->name,
+                'candidate_id'    => $lineup->id,
+                'candidate_name'  => $lineup->full_name,
                 'candidate_phone' => $lineup->phone,
                 'candidate_email' => $lineup->email,
-                'recruiter_id'    => $lineup->created_by,
-                'recruiter_name'  => $lineup->creator?->name ?? $actor->name,
+                'recruiter_id'    => $creatorAdmin?->id ?? $actor->id,
+                'recruiter_name'  => $creatorAdmin?->name ?? $actor->name,
                 'company_id'      => $company?->id,
                 'company_uuid'    => $company?->uuid,
                 'company_name'    => $validated['company_name'],
@@ -610,20 +570,23 @@ class LineupController extends Controller
         );
 
         if ($validated['joining_status'] === 'joined') {
-            $lineup->update(['status' => 'joined', 'company_name' => $validated['company_name']]);
+            $lineup->update([
+                'lineup_status'       => 'joined',
+                'lineup_company_name' => $validated['company_name'],
+            ]);
         }
 
         AuditLogService::log(
             action: 'lineup_joining_saved',
-            description: "{$actor->name} generated Joining Form for Lineup candidate {$lineup->name}.",
-            details: ['lineup_id' => $lineup->id, 'joining_id' => $joining->id],
+            description: "{$actor->name} generated Joining Form for Lineup candidate {$lineup->full_name}.",
+            details: ['candidate_uuid' => $lineup->uuid, 'joining_uuid' => $joining->uuid],
             module: 'lineups',
             entity: $joining,
             status: 'success',
             actor: $actor
         );
 
-        return redirect()->back()->with('success', "Joining form saved for {$lineup->name}. You can now download the Joining Letter PDF!");
+        return redirect()->back()->with('success', "Joining form saved for {$lineup->full_name}. You can now download the Joining Letter PDF!");
     }
 
     public function downloadJoiningLetter(CandidateJoining $joining)
@@ -646,13 +609,17 @@ class LineupController extends Controller
         return $pdf->download($filename);
     }
 
-    public function destroy(CandidateLineup $lineup)
+    public function destroy(User $lineup)
     {
         $actor = $this->currentAdmin();
         if (!$this->canAccessLineup($actor, $lineup)) {
             abort(403, 'Unauthorized');
         }
-        $lineup->delete();
-        return redirect()->back()->with('success', 'Lineup record removed.');
+        // Keep the User profile intact and simply remove the Lineup flag
+        $lineup->update([
+            'is_lineup'      => false,
+            'lineup_status'  => null,
+        ]);
+        return redirect()->back()->with('success', 'Candidate removed from Lineup list (profile kept in Users).');
     }
 }

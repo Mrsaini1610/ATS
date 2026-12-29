@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\CandidateLineup;
 use App\Models\User;
 use App\Services\AuditLogService;
 use App\Services\CandidateDuplicateService;
@@ -180,12 +179,11 @@ class UserController extends Controller
         ]);
 
         $userDup = CandidateDuplicateService::checkUserDuplicates($normPhone, $normEmail);
-        $lineupDup = CandidateDuplicateService::checkLineupDuplicates($normPhone, $normEmail);
         $dupErrors = [];
-        if ($userDup['phone'] || $lineupDup['phone']) {
+        if ($userDup['phone']) {
             $dupErrors['phone'] = "Mobile number {$normPhone} is already registered. Duplicate phone upload is not allowed.";
         }
-        if ($normEmail !== '' && ($userDup['email'] || $lineupDup['email'])) {
+        if ($normEmail !== '' && $userDup['email']) {
             $dupErrors['email'] = "Email address {$normEmail} is already registered. Duplicate email upload is not allowed.";
         }
         if (!empty($dupErrors)) {
@@ -525,17 +523,9 @@ class UserController extends Controller
             $np = CandidateDuplicateService::normalizePhone($p);
             if ($np !== '') $existingPhones[$np] = true;
         }
-        foreach (CandidateLineup::whereNotNull('phone')->pluck('phone') as $p) {
-            $np = CandidateDuplicateService::normalizePhone($p);
-            if ($np !== '') $existingPhones[$np] = true;
-        }
 
         $existingEmails = [];
         foreach (User::whereNotNull('email')->pluck('email') as $em) {
-            $ne = CandidateDuplicateService::normalizeEmail($em);
-            if ($ne !== '') $existingEmails[$ne] = true;
-        }
-        foreach (CandidateLineup::whereNotNull('email')->pluck('email') as $em) {
             $ne = CandidateDuplicateService::normalizeEmail($em);
             if ($ne !== '') $existingEmails[$ne] = true;
         }

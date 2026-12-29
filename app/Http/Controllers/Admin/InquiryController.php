@@ -47,8 +47,8 @@ class InquiryController extends Controller
         }
 
         $query = ContactMessage::with([
-            'repliedBy:id,name,email,role',
-            'replies.admin:id,name,email,role',
+            'repliedBy:id,uuid,name,email,role',
+            'replies.admin:id,uuid,name,email,role',
         ])->latest();
 
         if ($search !== '') {
@@ -70,7 +70,6 @@ class InquiryController extends Controller
 
         $inquiries = $query->get()->map(function (ContactMessage $m) {
             return [
-                'id'           => $m->id,
                 'uuid'         => $m->uuid,
                 'name'         => $m->name,
                 'email'        => $m->email,
@@ -83,7 +82,6 @@ class InquiryController extends Controller
                 'replied_at'   => $m->replied_at ? $m->replied_at->format('d M Y, h:i A') : null,
                 'replied_by'   => $m->repliedBy ? $m->repliedBy->name : null,
                 'replies'      => $m->replies->map(fn ($r) => [
-                    'id'            => $r->id,
                     'uuid'          => $r->uuid,
                     'to_email'      => $r->to_email,
                     'subject'       => $r->subject,
@@ -150,30 +148,30 @@ class InquiryController extends Controller
         }
 
         ContactMessageReply::create([
-            'contact_message_id' => $inquiry->id,
-            'admin_id'           => $admin->id,
-            'to_email'           => $inquiry->email,
-            'subject'            => $validated['subject'],
-            'body'               => $validated['body'],
-            'status'             => $sendStatus,
-            'error_message'      => $errorMessage,
+            'contact_message_uuid' => $inquiry->uuid,
+            'admin_uuid'           => $admin->uuid,
+            'to_email'             => $inquiry->email,
+            'subject'              => $validated['subject'],
+            'body'                 => $validated['body'],
+            'status'               => $sendStatus,
+            'error_message'        => $errorMessage,
         ]);
 
         $newStatus = $request->boolean('mark_resolved') ? 'resolved' : ($sendStatus === 'sent' ? 'replied' : ($inquiry->status ?: 'pending'));
         $inquiry->update([
-            'is_read'    => true,
-            'status'     => $newStatus,
-            'replied_at' => now(),
-            'replied_by' => $admin->id,
+            'is_read'         => true,
+            'status'          => $newStatus,
+            'replied_at'      => now(),
+            'replied_by_uuid' => $admin->uuid,
         ]);
 
         AuditLogService::log(
             action: 'inquiry_replied',
-            description: "Super Admin {$admin->name} replied to web inquiry #{$inquiry->id} ({$inquiry->email}).",
+            description: "Super Admin {$admin->name} replied to web inquiry ({$inquiry->uuid}) ({$inquiry->email}).",
             details: [
-                'inquiry_id' => $inquiry->id,
-                'to_email'   => $inquiry->email,
-                'status'     => $sendStatus,
+                'inquiry_uuid' => $inquiry->uuid,
+                'to_email'     => $inquiry->email,
+                'status'       => $sendStatus,
             ],
             module: 'inquiries',
             entity: $inquiry,

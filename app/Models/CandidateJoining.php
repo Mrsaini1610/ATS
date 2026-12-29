@@ -17,8 +17,6 @@ class CandidateJoining extends Model
         'uuid',
         'interview_id',
         'interview_uuid',
-        'lineup_id',
-        'lineup_uuid',
         'application_id',
         'application_uuid',
         'candidate_id',
@@ -67,11 +65,6 @@ class CandidateJoining extends Model
     public function interview()
     {
         return $this->belongsTo(Interview::class, 'interview_id');
-    }
-
-    public function lineup()
-    {
-        return $this->belongsTo(CandidateLineup::class, 'lineup_id');
     }
 
     public function application()
